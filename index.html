@@ -207,7 +207,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.32 自動照合 <span style="white-space:nowrap">版 2026-11-23</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.33 自動照合 <span style="white-space:nowrap">版 2026-12-02</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -258,7 +258,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
         <label class="fld">受注データ：ファイル名に<input class="sel txt" id="planKw" type="text">を含む</label>
         <label class="fld">照合データ：ファイル名に<input class="sel txt wide" id="scanKw" type="text">を含む</label>
         <label class="fld">更新日が過去<input class="sel num" id="ageDays" type="number" min="1" max="60">日以内のファイル</label>
-        <label class="chk"><input type="checkbox" id="newestOnly">受注データはメーカーごとに最新ファイルだけ使う</label>
+        <label class="chk"><input type="checkbox" id="newestOnly">受注データはメーカーごと（出荷元の工場がちがえば別）に最新ファイルだけ使う</label>
         <label class="chk"><input type="checkbox" id="subDirs">サブフォルダーの中も探す（1階層）</label>
         <label class="fld">照合範囲：実行日から受注のある日を<input class="sel num" id="relDays" type="number" min="1" max="14">日分</label>
         <label class="chk"><input type="checkbox" id="incPast">前の日の残り（未出荷）も含める</label>
@@ -404,7 +404,7 @@ const SYN = {
   maker:["発注元名称","発注者名称","得意先名称"], makerPlant:["発注元工場名"],
   dest1:["納入先事業体"], dest:["納入先"], destArea:["納入先工区"], destName:["納入先工場名"],
   order:["オーダーNo"], uke:["受入","納入場所"], mrDate:["メインルート日付"], mrSeq:["メインルート便Seq."],
-  sup1:["仕入先事業体"], sup:["仕入先"], supArea:["仕入先工区"]
+  sup1:["仕入先事業体"], sup:["仕入先"], supArea:["仕入先工区"], ship:["出荷元工場名"]
 };
 // e-かんばんは「納入先（事業体-納入先-工区・受入）」と「仕入先（事業体-仕入先-工区）」の番号を並べて表示する
 /* ---------- 協豊背番号 ----------
@@ -437,7 +437,7 @@ function parsePlanRows(rows, name){
   const head = rows[hi].map(hnorm);
   const idx={}, used={};
   for(const [k,list] of Object.entries(SYN)){ idx[k]=-1; for(const l of list){ const i=head.indexOf(hnorm(l)); if(i>=0){ idx[k]=i; used[k]=l; break; } } }
-  const out=[]; const makerCounts=new Map(); let skipped=0;
+  const out=[]; const makerCounts=new Map(); const ships=new Set(); let skipped=0;
   for(let i=hi+1;i<rows.length;i++){
     const r=rows[i]; if(!r) continue;
     const g = k => idx[k]>=0 && r[idx[k]]!=null ? String(r[idx[k]]).trim() : "";
@@ -448,6 +448,7 @@ function parsePlanRows(rows, name){
     if(!(cards>0)){ skipped++; continue; }
     const maker = g("maker") ? (g("maker")+" "+g("makerPlant")).trim() : (g("dest1") ? "e-かんばん" : "受注データ");
     makerCounts.set(maker,(makerCounts.get(maker)||0)+1);
+    if(g("ship")) ships.add(g("ship"));
     let doc=g("doc"); if(doc && used.doc==="納品書番号" && idx.page>=0 && idx.line>=0) doc = doc + pad2(g("page")) + pad2(g("line"));
     const dest = g("destName") ? `${g("destName")} ${g("uke")}`.trim() : [g("dest1"),g("dest"),g("destArea")].filter(Boolean).join("-");
     out.push({ maker, part:part.replace(/^\s+/,""), pn:norm(part), sebango:g("sebango"), cards, qty, pack:g("pack"),
@@ -457,7 +458,7 @@ function parsePlanRows(rows, name){
   if(!out.length) throw new Error("かんばん枚数のある行がありませんでした。");
   const makers=[...makerCounts.keys()];
   if(makers[0]==="e-かんばん"){ const ents=[...new Set(rows.slice(hi+1).map(r=>idx.dest1>=0&&r?r[idx.dest1]:null).filter(Boolean))].sort(); const nm=`e-かんばん（${ents.join("・")}）`; out.forEach(r=>{ if(r.maker==="e-かんばん") r.maker=nm; }); makers[0]=nm; }
-  return { id:"p"+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name, makers, rows:out, skipped,
+  return { id:"p"+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name, makers, ships:[...ships].sort(), rows:out, skipped,
     dateCol:used.date||"", binCol:used.bin||"", docCol:used.doc||"", cardsFrom: idx.cards>=0 ? "かんばん枚数" : `${used.qty}÷${used.pack}`, loadedAt:new Date().toISOString() };
 }
 function parseCSV(text){
@@ -484,6 +485,8 @@ function readPlanFile(buf, name){
   for(const sn of order){ try{ const p=parsePlanRows(XLSX.utils.sheet_to_json(wb.Sheets[sn], {header:1, defval:null, raw:true}), name); p.sheet=sn; return p; }catch(e){ lastErr=e; } }
   throw lastErr;
 }
+// 受注ファイルの区分：メーカー＋出荷元工場名（花本(塗装)・花本(脱脂)は工法がちがう別の受注）
+const planKey = p => p.makers.join("、")+(p.ships&&p.ships.length?"｜"+p.ships.join("・"):"");
 const rowKey = r => [r.maker,r.pn,r.date,r.bin,r.doc,r.gyo,r.dest].join("|");
 
 /* ---------- 照合データ（スキャナー2種類に対応） ---------- */
@@ -719,7 +722,7 @@ function render(){
     const pi=R.plans.find(x=>x.id===p.id);
     const opts=pi.slots.map(s=>`<option value="${esc(s.key)}">${esc(slotLabel(s))}</option>`);
     const sel=(w,i)=>`<select class="sel" data-pid="${esc(p.id)}" data-w="${w}" aria-label="${esc(p.name)} ${w==="from"?"開始":"終了"}">${opts.map((o,j)=>j===i?o.replace("<option","<option selected"):o).join("")}</select>`;
-    return `<li><span><b>${esc(p.makers.join("、"))}</b><br>${esc(p.name)}<br><span class="mono">${p.rows.length}行・${p.rows.reduce((a,r)=>a+r.cards,0).toLocaleString()}枚</span>　${esc(p.dateCol||"日付")}：${esc(dates)}${p.cardsFrom!=="かんばん枚数"?`<br>枚数＝${esc(p.cardsFrom)}`:""}<span class="prange"><label>開始 ${sel("from",pi.lo)}</label><span aria-hidden="true">～</span><label>終了 ${sel("to",pi.hi)}</label></span></span><button class="x" type="button" data-rmp="${esc(p.id)}" aria-label="${esc(p.name)}を外す">×</button></li>`; }).join("")
+    return `<li><span><b>${esc(p.makers.join("、"))}</b>${p.ships&&p.ships.length?`　<span class="pill" style="border:1px solid currentColor">出荷元 ${esc(p.ships.join("・"))}</span>`:""}<br>${esc(p.name)}<br><span class="mono">${p.rows.length}行・${p.rows.reduce((a,r)=>a+r.cards,0).toLocaleString()}枚</span>　${esc(p.dateCol||"日付")}：${esc(dates)}${p.cardsFrom!=="かんばん枚数"?`<br>枚数＝${esc(p.cardsFrom)}`:""}<span class="prange"><label>開始 ${sel("from",pi.lo)}</label><span aria-hidden="true">～</span><label>終了 ${sel("to",pi.hi)}</label></span></span><button class="x" type="button" data-rmp="${esc(p.id)}" aria-label="${esc(p.name)}を外す">×</button></li>`; }).join("")
     : `<li><span>未読込：まず受注データを追加してください</span></li>`;
 
   const fl=document.getElementById("fileList");
@@ -1169,7 +1172,7 @@ function applyRange(p, today){
   const slots=[...m.values()].sort((a,b)=>a.date.localeCompare(b.date)||(+a.bin||0)-(+b.bin||0));
   const dates=[...new Set(slots.map(s=>s.date))];
   // 画面で開始・終了を選んだ場合は、その日のうちは同じ範囲を使う（照合のたびにずれないように）
-  const mr=(A.ranges||{})[p.makers.join("、")];
+  const mr=(A.ranges||{})[planKey(p)];
   if(mr && mr.day===today){
     const ks=slots.map(s=>s.key); let f=ks.indexOf(mr.from), e=ks.indexOf(mr.to);
     if(f>=0 || e>=0){ if(f<0) f=0; if(e<0) e=ks.length-1; if(f>e) [f,e]=[e,f]; p.from=ks[f]; p.to=ks[e]; return true; }
@@ -1241,12 +1244,14 @@ async function runOnce(trigger){
       try{
         const p=readPlanFile(await readBuf(f), f.path);
         const mk=p.makers.join("、");
-        if(A.newestOnly && usedMakers.has(mk)){ notes.push(`${f.path}：同じメーカーの新しいファイルがあるため使わない`); continue; }
-        usedMakers.add(mk);
+        // 「最新だけ使う」はメーカー＋出荷元工場名ごと。花本(塗装)と花本(脱脂)は工法がちがう別の受注なので、同時にあれば両方使う
+        const mkShip=planKey(p);
+        if(A.newestOnly && usedMakers.has(mkShip)){ notes.push(`${f.path}：同じメーカー・同じ出荷元の新しいファイルがあるため使わない`); continue; }
+        usedMakers.add(mkShip);
         const ex=new Set(N.plans.flatMap(x=>x.rows.map(rowKey)));
         p.rows=p.rows.filter(r=>!ex.has(rowKey(r)));
         if(!p.rows.length) continue;
-        if(!applyRange(p, today)){ notes.push(`${mk}：実行日以降の受注がないため対象外`); continue; }
+        if(!applyRange(p, today)){ notes.push(`${mkShip}：実行日以降の受注がないため対象外`); continue; }
         N.plans.push(p);
       }catch(e){ notes.push(`${f.path}：読めませんでした（${e.message}）`); }
     }
@@ -1769,7 +1774,7 @@ function paintAuto(){
 }
 function rememberRanges(){
   const day=ymdOf(new Date()); A.ranges=A.ranges||{};
-  for(const p of S.plans){ if(p.from||p.to) A.ranges[p.makers.join("、")]={from:p.from, to:p.to, day}; }
+  for(const p of S.plans){ if(p.from||p.to) A.ranges[planKey(p)]={from:p.from, to:p.to, day}; }
   saveA();
 }
 document.addEventListener("change", e=>{ if(e.target.matches && e.target.matches("select[data-pid]")) rememberRanges(); });
