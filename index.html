@@ -446,7 +446,8 @@ function parsePlanRows(rows, name){
     const pack=parseInt(g("pack"),10)||0, qty=parseInt(g("qty"),10)||0;
     if(!(cards>0) && qty>0) cards = pack>0 ? Math.ceil(qty/pack) : qty;
     if(!(cards>0)){ skipped++; continue; }
-    const maker = g("maker") ? (g("maker")+" "+g("makerPlant")).trim() : (g("dest1") ? "e-かんばん" : "受注データ");
+    // 出荷元工場名があれば名前に入れる（花本(塗装)・花本(脱脂)は工法がちがうので、画面・Excelでも分けて見る）
+    const maker = g("maker") ? [g("maker"),g("makerPlant"),g("ship")].filter(Boolean).join(" ") : (g("dest1") ? "e-かんばん" : "受注データ");
     makerCounts.set(maker,(makerCounts.get(maker)||0)+1);
     if(g("ship")) ships.add(g("ship"));
     let doc=g("doc"); if(doc && used.doc==="納品書番号" && idx.page>=0 && idx.line>=0) doc = doc + pad2(g("page")) + pad2(g("line"));
@@ -485,8 +486,8 @@ function readPlanFile(buf, name){
   for(const sn of order){ try{ const p=parsePlanRows(XLSX.utils.sheet_to_json(wb.Sheets[sn], {header:1, defval:null, raw:true}), name); p.sheet=sn; return p; }catch(e){ lastErr=e; } }
   throw lastErr;
 }
-// 受注ファイルの区分：メーカー＋出荷元工場名（花本(塗装)・花本(脱脂)は工法がちがう別の受注）
-const planKey = p => p.makers.join("、")+(p.ships&&p.ships.length?"｜"+p.ships.join("・"):"");
+// 受注ファイルの区分：メーカー＋出荷元工場名（花本(塗装)・花本(脱脂)は工法がちがう別の受注）。出荷元工場名は makers の名前に入っている
+const planKey = p => p.makers.join("、");
 const rowKey = r => [r.maker,r.pn,r.date,r.bin,r.doc,r.gyo,r.dest].join("|");
 
 /* ---------- 照合データ（スキャナー2種類に対応） ---------- */
@@ -722,7 +723,7 @@ function render(){
     const pi=R.plans.find(x=>x.id===p.id);
     const opts=pi.slots.map(s=>`<option value="${esc(s.key)}">${esc(slotLabel(s))}</option>`);
     const sel=(w,i)=>`<select class="sel" data-pid="${esc(p.id)}" data-w="${w}" aria-label="${esc(p.name)} ${w==="from"?"開始":"終了"}">${opts.map((o,j)=>j===i?o.replace("<option","<option selected"):o).join("")}</select>`;
-    return `<li><span><b>${esc(p.makers.join("、"))}</b>${p.ships&&p.ships.length?`　<span class="pill" style="border:1px solid currentColor">出荷元 ${esc(p.ships.join("・"))}</span>`:""}<br>${esc(p.name)}<br><span class="mono">${p.rows.length}行・${p.rows.reduce((a,r)=>a+r.cards,0).toLocaleString()}枚</span>　${esc(p.dateCol||"日付")}：${esc(dates)}${p.cardsFrom!=="かんばん枚数"?`<br>枚数＝${esc(p.cardsFrom)}`:""}<span class="prange"><label>開始 ${sel("from",pi.lo)}</label><span aria-hidden="true">～</span><label>終了 ${sel("to",pi.hi)}</label></span></span><button class="x" type="button" data-rmp="${esc(p.id)}" aria-label="${esc(p.name)}を外す">×</button></li>`; }).join("")
+    return `<li><span><b>${esc(p.makers.join("、"))}</b><br>${esc(p.name)}<br><span class="mono">${p.rows.length}行・${p.rows.reduce((a,r)=>a+r.cards,0).toLocaleString()}枚</span>　${esc(p.dateCol||"日付")}：${esc(dates)}${p.cardsFrom!=="かんばん枚数"?`<br>枚数＝${esc(p.cardsFrom)}`:""}<span class="prange"><label>開始 ${sel("from",pi.lo)}</label><span aria-hidden="true">～</span><label>終了 ${sel("to",pi.hi)}</label></span></span><button class="x" type="button" data-rmp="${esc(p.id)}" aria-label="${esc(p.name)}を外す">×</button></li>`; }).join("")
     : `<li><span>未読込：まず受注データを追加してください</span></li>`;
 
   const fl=document.getElementById("fileList");
