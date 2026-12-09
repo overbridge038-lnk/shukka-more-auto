@@ -207,7 +207,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.33 自動照合 <span style="white-space:nowrap">版 2026-12-02</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.34 自動照合 <span style="white-space:nowrap">版 2026-12-09</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -317,9 +317,9 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 
   <section class="verdict" id="verdict"></section>
   <section class="stats" id="stats"></section>
-  <section id="orderWarn"></section>
-  <section id="binSummary"></section>
-  <section id="gbPanel"></section>
+  <section id="orderWarn" hidden></section>
+  <section id="binSummary" hidden></section>
+  <section id="gbPanel" hidden></section>
 
   <section style="display:grid;gap:10px">
     <div class="toolbar">
@@ -339,7 +339,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       </table>
       
     </div>
-    <p class="note">行をタップすると納入番号・納品書番号ごとの内訳を表示します。スキャンは、納入番号（FTSは発行番号）と品番が一致する受注行に割り当てます。番号のないスキャンだけ、品番で日付・便の早い順に割り当てます。</p>
+    <p class="note">行をタップすると、現物確認（抜けている枝番・読んだ端末）と、納入番号・納品書番号ごとの内訳を表示します。スキャンは、納入番号（FTSは発行番号）と品番が一致する受注行に割り当てます。番号のないスキャンだけ、品番で日付・便の早い順に割り当てます。</p>
   </section>
 
   <section class="ex" id="exceptions"></section>
@@ -738,7 +738,7 @@ function render(){
   const rl=pi=>pi.lo===pi.hi?slotLabel(pi.slots[pi.lo]):`${slotLabel(pi.slots[pi.lo])}～${slotLabel(pi.slots[pi.hi])}`;
   const scopeRange = !S.plans.length ? "" : R.isAll ? "すべての日付・便" : (()=>{ const u=[...new Set(R.plans.map(rl))]; return u.length===1 ? u[0] : "受注データごとの範囲"; })();
   const scope = scopeRange + (UI.maker==="all" ? "" : `・${UI.maker}`);
-  const v=document.getElementById("verdict");
+  const v=document.getElementById("verdict"); v.hidden=true;   // v26.34：大きな判定は出さない（下の4つの数字で見る）
   if(!S.plans.length){ v.className="verdict"; v.innerHTML=`<span class="big">—</span><strong>受注データを読み込むと判定します</strong><p>STEP 1 → STEP 2 の順に読み込んでください。</p>`; }
   else if(rem===0 && over===0 && !R.unplanned.length){ v.className="verdict ok"; v.innerHTML=`<span class="big">OK</span><strong>${esc(scope)}：かんばん枚数どおり、すべて照合済みです</strong><p>出荷漏れなし（${tot.toLocaleString()}枚）。</p>`; }
   else { v.className="verdict bad"; v.innerHTML=`<span class="big">${rem.toLocaleString()}</span><strong>${esc(scope)}：${remItems}件の品番・便で未照合のかんばんがあります（枚数）</strong><p>スキャン済みだが足りないもの：${remInScanned.length}件 ${remInScanned.reduce((a,g)=>a+g.remain,0)}枚${over?` ／ かんばん枚数より多いもの：${over}枚`:""}${R.unplanned.length?` ／ 受注にないスキャン：${R.unplanned.length}枚`:""}</p>`; }
@@ -746,12 +746,9 @@ function render(){
   // 初めて見た人にも分かるよう、数字の意味を一言で添える。
   // 「ファイル重複」（同じ読み取りが複数のファイルに入っている分）は、送信のたびに今日の分をまとめて送るため増えるのが正常。数字は出さず、注記だけにする
   const st=[["かんばん枚数",tot,"枚","","受注データの合計枚数"],["照合済",done,"枚","","読み取って受注に当てた枚数"],
-    ["残り",rem,"枚",rem?"bad":"","まだ読み取っていない枚数"],["過剰",over,"枚",over?"bad":"","受注より多く読み取った枚数"],
-    ["受注にないスキャン",R.unplanned.length,"枚",R.unplanned.length?"warn":"","受注にない品番・番号を読んだ。別便・誤品の可能性（下の一覧で確認）"],
-    ["二重スキャン",R.dupsRe.length,"件",R.dupsRe.length?"warn":"","同じかんばんを2回読んだ。1回分だけ数えています"],
-    ["NG",R.ngs.length,"件",R.ngs.length?"warn":"","スキャナーでNG・読取エラー。出荷数には入れていません（現品を確認）"]];
+    ["残り",rem,"枚",rem?"bad":"","まだ読み取っていない枚数"],["過剰",over,"枚",over?"bad":"","受注より多く読み取った枚数"],];
   document.getElementById("stats").innerHTML = st.map(([k,val,u,c,d])=>`<div class="stat ${c||""}" title="${esc(d)}"><span class="k">${k}</span><span class="v">${val.toLocaleString()}<small class="uu">${u}</small></span><span class="u">${esc(d)}</span></div>`).join("")
-    + (R.dupsSame.length ? `<p class="statnote">※ 同じ読み取りが複数のファイルに入っている分は、自動で1回にまとめて数えています（タブレットが今日の分をまとめて送るため。異常ではありません）。</p>` : "");
+    + (false ? `<p class="statnote">※ 同じ読み取りが複数のファイルに入っている分は、自動で1回にまとめて数えています（タブレットが今日の分をまとめて送るため。異常ではありません）。</p>` : "");
 
   const cnt = s => s==="all" ? L.length : s==="rem" ? L.filter(g=>g.remain>0).length : L.filter(g=>g.status===s).length;
   document.getElementById("statusChips").innerHTML = [["all","すべて"],["rem","残りあり"],["part","途中"],["none","未出荷"],["done","完了"],["over","過剰"]]
@@ -763,7 +760,7 @@ function render(){
 
   { // 便別の進み具合（行の便名を押すと、その便だけ表示）
     const bm=new Map(); for(const g of L){ const o=bm.get(g.binLabel)||{p:0,d:0,r:0,n:0}; o.p+=g.plan; o.d+=Math.min(g.done,g.plan); o.r+=g.remain; if(g.remain>0) o.n++; bm.set(g.binLabel,o); }
-    document.getElementById("binSummary").innerHTML = bm.size>1 ? `<details class="panel" open><summary>便別の進み具合<span class="cnt">${bm.size}便</span></summary><div class="scroll"><table class="mini"><thead><tr><th>便</th><th class="n">かんばん枚数</th><th class="n">照合済</th><th class="n">残り</th><th class="n">未完了の品番</th><th style="width:140px">進み</th></tr></thead><tbody>${[...bm].map(([k,o])=>`<tr><td><button class="chip" type="button" data-bin="${esc(k)}" aria-pressed="${UI.bin===k}">${esc(k)}</button></td><td class="n mono">${o.p.toLocaleString()}</td><td class="n mono">${o.d.toLocaleString()}</td><td class="n mono ${o.r?"remain":"zero"}">${o.r.toLocaleString()}</td><td class="n mono">${o.n}</td><td><div class="bar"><i style="width:${o.p?Math.round(o.d/o.p*100):0}%"></i></div></td></tr>`).join("")}</tbody></table></div></details>` : "";
+    document.getElementById("binSummary").innerHTML = false ? `<details class="panel" open><summary>便別の進み具合<span class="cnt">${bm.size}便</span></summary><div class="scroll"><table class="mini"><thead><tr><th>便</th><th class="n">かんばん枚数</th><th class="n">照合済</th><th class="n">残り</th><th class="n">未完了の品番</th><th style="width:140px">進み</th></tr></thead><tbody>${[...bm].map(([k,o])=>`<tr><td><button class="chip" type="button" data-bin="${esc(k)}" aria-pressed="${UI.bin===k}">${esc(k)}</button></td><td class="n mono">${o.p.toLocaleString()}</td><td class="n mono">${o.d.toLocaleString()}</td><td class="n mono ${o.r?"remain":"zero"}">${o.r.toLocaleString()}</td><td class="n mono">${o.n}</td><td><div class="bar"><i style="width:${o.p?Math.round(o.d/o.p*100):0}%"></i></div></td></tr>`).join("")}</tbody></table></div></details>` : "";
   }
   const view=filtered(R.list);
   const tb=document.getElementById("tbody"); let html="", cur=null;
@@ -775,7 +772,7 @@ function render(){
     html+=`<tr class="grp" tabindex="0" data-k="${esc(g.key)}" aria-expanded="${open}"><td><span class="pill ${cls}">${lab}</span></td><td class="mono">${esc([...g.sebango].join(" / "))}${(()=>{ if(!isEk(g.maker)) return ""; const k=kyohoOf(g.rows[0]&&g.rows[0].pn); return k ? `<br><small class="ky">協豊 ${esc(k)}</small>` : `<br><small class="ky none">協豊 －</small>`; })()}</td><td class="mono">${esc(g.part)}</td><td>${esc([...g.dest].join("、"))}${orderLines(g)}</td>
       <td class="n">${g.plan}</td><td class="n">${g.done}</td><td class="n ${g.remain?"remain":"zero"}">${g.remain}</td>
       <td><div class="bar ${cls}"><i style="width:${pct.toFixed(0)}%"></i></div></td><td class="mono">${esc(g.last ? g.last.slice(5,16) : "—")}</td><td class="cm"><div class="cmbox"><input class="cmt" type="text" maxlength="60" data-ck="${esc(g.key)}" value="${esc(cmtOf(g.key))}" placeholder="未納・夕方作業など" aria-label="コメント（${esc(g.part)}）"><select class="cmsel" data-ck="${esc(g.key)}" aria-label="コメントを選ぶ（${esc(g.part)}）">${CMT_OPTS}</select></div></td></tr>`;
-    { const gb = g.status==="none" ? "" : gbHtml(g,R);
+    if(open){ const gb = g.status==="none" ? "" : gbHtml(g,R);
       if(g.status==="part" || g.status==="over" || gb){ html+=`<tr class="src"><td></td><td colspan="9">${gb?`<div class="gb"><div class="gbt">現物確認</div>${gb}</div>`:""}<div class="gbf">読み取りデータ：${[...(g.srcs||[])].map(([fn,n])=>`<b>${esc(fn)}</b>（${n}枚）`).join("、")||"—"}</div></td></tr>`; } }
     if(open){ for(const r of g.rows){ html+=`<tr class="det"><td colspan="3">番号 <span class="mono">${esc(r.doc||"-")}</span>${r.orderNo?`　オーダー <span class="mono">${esc(r.orderNo)}</span>`:""}${r.uke?`　受入 ${esc(r.uke)}`:""}　背番号 <span class="mono">${esc(r.sebango)}</span></td><td>${esc(destOf(r))}${r.mrDate?`　メイン ${esc(r.mrDate)}-${r.mrSeq}`:""}</td><td class="n">${r.cards}</td><td class="n">${r.got}</td><td class="n">${Math.max(r.cards-r.got,0)}</td><td colspan="3">収容数 ${esc(r.pack)}${r.srcs&&r.srcs.size?`<br>読み取り：${[...r.srcs].map(([fn,n])=>`${esc(fn)}（${n}）`).join("、")}`:""}</td></tr>`; } }
   }
@@ -785,18 +782,11 @@ function render(){
   if(actK){ const el=[...tb.querySelectorAll("input.cmt")].find(x=>x.dataset.ck===actK); if(el){ el.focus(); try{ el.setSelectionRange(actS,actS); }catch(e){} } }
   const sumBy=(arr,kf)=>{ const m=new Map(); for(const s of arr){ const k=kf(s); const o=m.get(k)||{n:0,s}; o.n++; m.set(k,o);} return [...m.values()]; };
   const ex=[];
-  ex.push(box("受注にないスキャン", R.unplanned.length, true, "誤出荷・別便の積み込みの可能性があります。選んだ納入指示日以外のものは「対象外」に分けています。",
-    ["種別","品番","背番号","番号","枚","理由"], sumBy(R.unplanned,s=>`${s.ty}|${s.part}|${s.doc}|${s.reason}`).map(o=>[tyLabel(o.s.ty),o.s.part,o.s.sebango,o.s.doc,o.n,o.s.reason||""])));
-  ex.push(box("二重スキャン（除外済）", R.dupsRe.length, false, "同じかんばんを時間をおいて2回読んだもの。1回分だけ数えています。",
-    ["種別","背番号","品番","納番","枝番","1回目（端末 時刻）","2回目（端末 時刻）"], R.dupsRe.map(s=>[tyLabel(s.ty),s.sebango||"",s.part||"",s.doc||"",s.eda==null?"":s.eda,`${s.firstTn||""} ${(s.first||"").slice(11,16)}`,`${s.tn||""} ${s.t.slice(11,16)}`])));
-  ex.push(box("NG（照合不一致）", R.ngs.length, R.ngs.length>0, "スキャナーでNG・エラーになった記録。出荷数には数えていません。現品を確認してください。",
-    ["種別","背番号","品番","時刻","ファイル"], R.ngs.map(s=>[s.r==="NOLABEL"?`${tyLabel(s.ty)}（現品未照合）`:s.part?tyLabel(s.ty):"空データ",s.sebango||"",s.part||"",s.t,s.file])));
-  ex.push(box("対象外（選んだ日付以外・未登録の得意先）", R.outside.length, false, "照合データには入っているが、いま表示している受注の対象ではないスキャンです。得意先別：" + Object.entries(R.outside.reduce((a,s)=>(a[tyLabel(s.ty)]=(a[tyLabel(s.ty)]||0)+1,a),{})).map(([k,v])=>`${k} ${v}`).join("・"),
-    ["種別","品番","番号","日付","枚","理由"], sumBy(R.outside,s=>`${s.ty}|${s.part}|${s.doc}|${s.reason}`).map(o=>[tyLabel(o.s.ty),o.s.part,o.s.doc,fmtDate(o.s.date),o.n,o.s.reason||""])));
+  // v26.34：受注にないスキャン・二重スキャン・NG・対象外は画面に出さない（Excel・閲覧用ページには残る）
   if(R.unparsed.length) ex.push(box("読み取れなかった行", R.unparsed.length, true, "品番を読み取れなかった行です。", ["内容","時刻"], R.unparsed.map(s=>[String(s.k).slice(0,60)+"…",s.t])));
   document.getElementById("exceptions").innerHTML = ex.join("");
-  renderOrderWarn(R);
-  renderGb(R, L);
+  document.getElementById("orderWarn").innerHTML="";   // v26.34：受注にないオーダー・期間より前は出さない
+  document.getElementById("gbPanel").innerHTML="";   // v26.34：まとめは出さず、行をクリックしたときに出す
 }
 function renderGb(R, L){
   const el=document.getElementById("gbPanel"); if(!el) return;
@@ -1307,22 +1297,46 @@ const sleep = ms => new Promise(r=>setTimeout(r,ms));
 let RES_LAST="";
 // 「今すぐコピー」：バッチ（5分ごと）を待たずに、RESULTの新しいファイルを マイドライブ\HT_RESULT へコピーする。
 // バッチと同じ置き場所なので二重にならない。HT_RESULTにない・大きさが違う・RESULTの方が新しいファイルだけコピーする（照合の範囲の日数分）
-async function copyResultNow(){
+async function copyResultNow(onProg){
+  // v26.34：Googleドライブ（G:）の読み書きが返ってこないと「コピー中」で止まっていたため、
+  //  ・1つずつの操作に時間制限（tmo）を付け、止まったファイルは飛ばして次へ進む
+  //  ・全体で90秒を超えたら、残りは次の「今すぐコピー」かバッチに回す
+  //  ・HT_RESULT の一覧は最初に1回だけ読み、新しいファイルから順にコピーする
   if(GAS || !RES || !DIR) return {n:0, errs:[]};
   if(await checkResPerm(false)!=="granted" || await checkPerm(false)!=="granted") return {n:0, errs:[], wait:true};
-  const dst=await DIR.getDirectoryHandle("HT_RESULT",{create:true}); const lim=Date.now()-A.ageDays*864e5; let n=0; const errs=[];
-  for await (const [name,h] of RES.entries()){
-    if(h.kind!=="file" || resSkip(name)) continue;
-    try{
-      const f=await h.getFile(); if(f.lastModified<lim) continue;
-      let ex=null; try{ ex=await (await dst.getFileHandle(name)).getFile(); }catch(e){}
-      if(ex && ex.size===f.size && ex.lastModified>=f.lastModified-2000) continue;
-      if(Date.now()-f.lastModified<30e3){ await sleep(1500); const f2=await h.getFile(); if(f2.size!==f.size) continue; }   // 書き込み中なら次回に回す
-      const nh=await dst.getFileHandle(name,{create:true}); const w=await nh.createWritable(); await w.write(await f.arrayBuffer()); await w.close(); n++;
-    }catch(e){ await sleep(1500); try{ const src=await h.getFile(); const ex=await (await dst.getFileHandle(name)).getFile(); if(ex.size===src.size){ n++; continue; } }catch(e2){} errs.push(`${name}：${e.message}`); }
-  }
-  if(n || errs.length){ A.log.unshift({at:new Date().toISOString(), trigger:"今すぐコピー（RESULT→HT_RESULT）", ok:!errs.length, text:`${n}件コピー${errs.length?`・${errs.length}件はコピーできず`:""}`, notes:errs}); A.log=A.log.slice(0,60); saveA(); paintAuto(); }
-  return {n, errs};
+  const T0=Date.now(), LIM=90e3; let n=0, left=0; const errs=[];
+  const prog=t=>{ try{ onProg&&onProg(t); }catch(e){} };
+  try{
+    prog("フォルダーを確認中…");
+    const dst=await tmo(DIR.getDirectoryHandle("HT_RESULT",{create:true}),20e3,"HT_RESULTフォルダーを開く");
+    const have=new Map();
+    await tmo((async()=>{ for await (const [name,h] of dst.entries()) if(h.kind==="file") have.set(name,h); })(),30e3,"HT_RESULTの一覧");
+    const lim=Date.now()-A.ageDays*864e5; const src=[];
+    await tmo((async()=>{ for await (const [name,h] of RES.entries()){
+      if(h.kind!=="file" || resSkip(name)) continue;
+      const f=await h.getFile(); if(f.lastModified>=lim) src.push({name,h,f});
+    } })(),30e3,"RESULTの一覧");
+    src.sort((a,b)=>b.f.lastModified-a.f.lastModified);   // 新しいファイルから
+    let i=0;
+    for(const {name,h,f} of src){
+      i++;
+      if(Date.now()-T0>LIM){ left=src.length-i+1; break; }
+      try{
+        const eh=have.get(name);
+        if(eh){ const ex=await tmo(eh.getFile(),10e3,`${name} の確認`); if(ex.size===f.size && ex.lastModified>=f.lastModified-2000) continue; }
+        prog(`コピー中 ${i}/${src.length}`);
+        if(Date.now()-f.lastModified<30e3){ await sleep(1500); const f2=await h.getFile(); if(f2.size!==f.size) continue; }   // 書き込み中なら次回に回す
+        const buf=await f.arrayBuffer();
+        const nh=eh || await tmo(dst.getFileHandle(name,{create:true}),15e3,`${name} の作成`);
+        const w=await tmo(nh.createWritable(),15e3,`${name} を開く`);
+        await tmo(w.write(buf),30e3,`${name} の書き込み`);
+        await tmo(w.close(),30e3,`${name} の保存`);
+        n++;
+      }catch(e){ errs.push(`${name}：${e.message}`); }
+    }
+  }catch(e){ errs.push(e.message); }
+  if(n || errs.length || left){ A.log.unshift({at:new Date().toISOString(), trigger:"今すぐコピー（RESULT→HT_RESULT）", ok:!errs.length, text:`${n}件コピー${errs.length?`・${errs.length}件はコピーできず`:""}${left?`・時間切れで${left}件は次回`:""}（${Math.round((Date.now()-T0)/1000)}秒）`, notes:errs}); A.log=A.log.slice(0,60); saveA(); paintAuto(); }
+  return {n, errs, left};
 }
 async function listResultFiles(){
   const out=[]; const lim=Date.now()-A.ageDays*864e5;
@@ -1810,13 +1824,18 @@ function initAutoUI(){
     }
     else if(b.id==="resNow"){
       if(!RES){ alarm("先に「RESULTフォルダーを選ぶ」で C:\\GOHIN\\HT\\RESULT を選んでください。",false); return; }
-      if(RPERM!=="granted") await checkResPerm(true); if(PERM!=="granted") await checkPerm(true);
+      if(b.disabled) return;
       b.disabled=true; b.textContent="コピー中…";
-      const r=await copyResultNow();
-      b.disabled=false; b.textContent="今すぐコピー";
+      let r={n:0, errs:[]};
+      try{
+        if(RPERM!=="granted") await checkResPerm(true); if(PERM!=="granted") await checkPerm(true);
+        r=await copyResultNow(t=>{ b.textContent=t; });
+      }catch(e){ r={n:0, errs:[e.message]}; }
+      finally{ b.disabled=false; b.textContent="今すぐコピー"; }
+      const tail=r.left?`（時間切れで ${r.left}件は次回）`:"";
       if(r.wait) alarm("フォルダーへのアクセスが切れています。「アクセスを許可」を押してください。",false);
-      else if(r.errs.length) alarm(`コピーできなかったファイルがあります：${r.errs.join("／")}`, false);
-      else alarm(r.n ? `RESULTから ${r.n}件を マイドライブ\\HT_RESULT へコピーしました（${hmOf(new Date())}）` : "新しいファイルはありません（HT_RESULTと同じです）", true);
+      else if(r.errs.length) alarm(`${r.n}件コピーしました。コピーできなかったファイルがあります${tail}：${r.errs.join("／")}`, false);
+      else alarm(r.n ? `RESULTから ${r.n}件を マイドライブ\\HT_RESULT へコピーしました（${hmOf(new Date())}）${tail}。Googleドライブへのアップロードは、パソコンのGoogleドライブアプリが続けて行います` : `新しいファイルはありません（HT_RESULTと同じです）${tail}`, !r.left);
     }
     else if(b.id==="grantDir"){ if(RES) await checkResPerm(true); await checkPerm(true); paintAuto(); if(PERM==="granted" && A.auto) $("alarm").hidden=true; }
     else if(b.id==="autoStart"){
