@@ -207,7 +207,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.34 自動照合 <span style="white-space:nowrap">版 2026-12-09</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.35 自動照合 <span style="white-space:nowrap">版 2026-12-09</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -436,7 +436,9 @@ function parsePlanRows(rows, name){
   if(hi<0) throw new Error("品番と、かんばん枚数（または納入指示数）の列が見つかりません。");
   const head = rows[hi].map(hnorm);
   const idx={}, used={};
-  for(const [k,list] of Object.entries(SYN)){ idx[k]=-1; for(const l of list){ const i=head.indexOf(hnorm(l)); if(i>=0){ idx[k]=i; used[k]=l; break; } } }
+  // 同じ意味の列が複数あるとき（例：発行番号が空で、納品書番号に値がある）は、中身のある列を優先する
+  const filled = i => { for(let j=hi+1;j<rows.length;j++){ const r=rows[j]; if(r && r[i]!=null && String(r[i]).trim()!=="") return true; } return false; };
+  for(const [k,list] of Object.entries(SYN)){ idx[k]=-1; let first=-1, firstL=""; for(const l of list){ const i=head.indexOf(hnorm(l)); if(i>=0){ if(first<0){ first=i; firstL=l; } if(filled(i)){ idx[k]=i; used[k]=l; break; } } } if(idx[k]<0 && first>=0){ idx[k]=first; used[k]=firstL; } }
   const out=[]; const makerCounts=new Map(); const ships=new Set(); let skipped=0;
   for(let i=hi+1;i<rows.length;i++){
     const r=rows[i]; if(!r) continue;
