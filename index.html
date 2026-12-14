@@ -207,7 +207,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.35 自動照合 <span style="white-space:nowrap">版 2026-12-09</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.36 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -282,6 +282,20 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       <summary>実行の記録<span class="cnt" id="logCnt">0</span></summary>
       <ul class="files" id="logList"></ul>
     </details>
+  </section>
+  <section class="panel autop" id="fbPanel">
+    <div class="autohead">
+      <h2><span class="step">LIVE</span>リアルタイム（誤品照合タブレットから直接受け取る）</h2>
+      <span class="runstate" id="fbLive">未ログイン</span>
+    </div>
+    <p class="meta">ログインすると、誤品照合タブレットで読んだかんばんを15秒ごとに受け取り、下の残り枚数にすぐ反映します。ドライブのCSVを待たずに、読み終わった時点で残りが分かります。受注データは今までどおり「今すぐ照合」で読み込みます。同じ読み取りがCSVとリアルタイムの両方にあっても、二重には数えません。パスワードはこの端末に保存しません。</p>
+    <div class="row" id="fbLoginRow" style="flex-wrap:wrap;gap:8px">
+      <input id="fbEmail" type="email" value="shukka@itsuwa.local" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;min-width:220px">
+      <input id="fbPass" type="password" placeholder="パスワード" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;min-width:160px">
+      <button class="btn sm" id="fbLoginBtn" type="button">ログイン</button>
+      <button class="btn ghost sm" id="fbLogoutBtn" type="button" hidden>ログアウト</button>
+      <button class="btn ghost sm" id="fbNowBtn" type="button" hidden>今すぐ受け取る</button>
+    </div>
   </section>
   <section class="alarm" id="alarm" hidden role="alert"></section>
 
@@ -1259,6 +1273,7 @@ async function runOnce(trigger){
       N.files.push({id, name:f.path, hash:h, count:recs.length, types, at:new Date(f.mod).toISOString()});
       for(const r of recs){ r.f=id; N.records.push(r); }
     }
+    fbMerge(N);   // リアルタイム（Firebase）で受け取った読み取りも加える（CSVと同じ読み取りは端末名＋通し番号で1回だけ）
     FRESH=freshness(N, t0);
     if(!N.plans.length) throw new Error(`受注データが見つかりません（ファイル名に「${A.planKw}」、過去${A.ageDays}日以内）`);
 
@@ -1867,5 +1882,103 @@ function initAutoUI(){
   setInterval(tick, 20e3); tick();
   A.resSync=false; saveA();   // v26.21：照合画面からのコピーはやめ、RESULTを直接読む（ドライブへの保存はバッチが行う）
 })();
+/* ---------- リアルタイム（Firebase）v26.36 2026-12-14 ----------
+   誤品照合（gohin ver.2026.12.14-1〜）がログイン中に読んだかんばんは、Firestore の scans に1件ずつ届く。
+   ここで15秒ごとに新しい分だけを受け取り（sentAt で差分）、照合データに加えて残り枚数を描き直す。
+   ・同じ読み取りは「端末名＋通し番号」で1回だけ（ドライブのCSVと重なっても二重に数えない）
+   ・外部ライブラリは使わず、Firebase の窓口（REST）を fetch で呼ぶ。パスワードは保存しない */
+const FBC={ key:'AIzaSyDsgLMNU4kryhz6SwgiN-M-3oYTQJKgcjg', project:'itsuwa-shukka', col:'scans' };
+const FB_KEY='shukka-auto-fb';
+const FBR=new Map();            // 受け取った読み取り（ドキュメント名 → 照合データ1件）
+let fbCur=null, fbTok='', fbExp=0, fbBusyP=false, fbLast=null, fbErrP='';
+const fbA=()=>{ try{ return JSON.parse(localStorage.getItem(FB_KEY)||'null'); }catch(e){ return null; } };
+const fbSetA=v=>{ try{ v?localStorage.setItem(FB_KEY,JSON.stringify(v)):localStorage.removeItem(FB_KEY); }catch(e){} };
+async function fbJ(url, opt){ const r=await fetch(url,opt); const j=await r.json().catch(()=>({})); if(!r.ok){ if(r.status===401) fbTok=''; throw new Error((j.error&&(j.error.message||j.error))||('HTTP '+r.status)); } return j; }
+async function fbLoginP(){
+  const email=document.getElementById('fbEmail').value.trim(), pass=document.getElementById('fbPass').value;
+  if(!email||!pass){ showMsg('メールとパスワードを入れてください','err'); return; }
+  try{
+    const j=await fbJ('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+FBC.key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pass,returnSecureToken:true})});
+    fbSetA({email, refresh:j.refreshToken}); fbTok=j.idToken; fbExp=Date.now()+(+j.expiresIn-60)*1000; fbErrP='';
+    document.getElementById('fbPass').value=''; showMsg('ログインしました。誤品照合タブレットの読み取りを受け取ります','info'); fbPaint(); fbPoll();
+  }catch(e){ const m=String(e.message||e); showMsg(/INVALID|PASSWORD|EMAIL|CREDENTIAL/.test(m)?'メールまたはパスワードが違います':'ログインできませんでした（'+m+'）','err'); }
+}
+function fbLogoutP(){ if(!confirm('ログアウトしますか？（受け取り済みの読み取りは、次の「今すぐ照合」まで表示に残ります）')) return; fbSetA(null); fbTok=''; fbExp=0; fbPaint(); }
+async function fbTokP(){
+  if(fbTok && Date.now()<fbExp) return fbTok;
+  const a=fbA(); if(!a) throw new Error('未ログイン');
+  const j=await fbJ('https://securetoken.googleapis.com/v1/token?key='+FBC.key,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(a.refresh)});
+  a.refresh=j.refresh_token; fbSetA(a); fbTok=j.id_token; fbExp=Date.now()+(+j.expires_in-60)*1000; return fbTok;
+}
+// Firestore の1件を、誤品照合CSVの1行と同じ形の照合データにする（parseScanFile の誤品照合と同じ読み方）
+function fbRec(fl){
+  const v=k=>{ const x=fl[k]; if(!x) return ''; return String(x.stringValue ?? x.integerValue ?? x.booleanValue ?? x.timestampValue ?? ''); };
+  const qr=v('raw').trim(), res=v('r').trim(), ok=/^OK$/i.test(res), dev=v('dev').trim();
+  const rec={ ty:'GOHIN', k:qr, r:ok?'OK':'NG', t:v('t').trim(), date:'', bin:'', doc:'', sebango:'', part:v('hin').trim() };
+  const m=QR_TOYOTA.exec(qr);
+  if(m) Object.assign(rec,{ date:m[1], bin:String(parseInt(m[2],10)), doc:m[3], sebango:m[4], part:m[5] });
+  else if(!parseJT(qr, rec)) parseTrunc(qr, rec);
+  if(!ok) rec.reason='誤品照合：'+(v('note')||res).replace(/^NG[：:]?/,'');
+  if(!rec.k) rec.k=`GOHIN|${dev}|${rec.t}|${rec.part}`;
+  if(/^\d+$/.test(v('no'))){ rec.seq=+v('no'); rec.term=dev; }
+  const ev=v('eda'); rec.eda=/^\d+$/.test(ev)?+ev:edaOf(qr); rec.tn=dev;
+  return rec;
+}
+// 受け取った読み取りを照合データに加える。端末ごとに「端末名_誤品照合_リアルタイム」というファイル扱いにする（端末の最終読取・通し番号の抜けの確認にもそのまま使える）
+function fbMerge(N){
+  if(!FBR.size) return 0;
+  const have=new Set(N.records.filter(r=>r.seq!=null && r.term).map(r=>`${r.term}|${r.seq}`));
+  let add=0;
+  for(const r0 of FBR.values()){
+    const key=r0.seq!=null&&r0.term ? `${r0.term}|${r0.seq}` : null;
+    if(key && have.has(key)) continue;
+    const id='fb_'+(r0.tn||'nodev');
+    let f=N.files.find(x=>x.id===id);
+    if(!f){ f={id, name:`${r0.tn||'端末不明'}_誤品照合_リアルタイム`, hash:'fb:'+id, count:0, types:{GOHIN:0}, at:new Date().toISOString(), live:true}; N.files.push(f); }
+    const r=Object.assign({}, r0, {f:id}); N.records.push(r); f.count++; f.types.GOHIN++; if(key) have.add(key); add++;
+  }
+  return add;
+}
+async function fbPoll(manual){
+  if(fbBusyP || !fbA()) { fbPaint(); return; }
+  if(!navigator.onLine){ fbErrP='オフライン'; fbPaint(); return; }
+  fbBusyP=true;
+  try{
+    const tok=await fbTokP();
+    if(!fbCur) fbCur=new Date(Date.now()-Math.max(1,A.ageDays||1)*864e5).toISOString();
+    let got=0, more=true, guard=0;
+    while(more && guard++<40){
+      // 端末の時計のずれと送信待ちを考え、前回の最後より2分前から読み直す（同じものは名前で除く）
+      const from=new Date(new Date(fbCur).getTime()-120e3).toISOString();
+      const body={structuredQuery:{from:[{collectionId:FBC.col}], where:{fieldFilter:{field:{fieldPath:'sentAt'},op:'GREATER_THAN',value:{timestampValue:from}}}, orderBy:[{field:{fieldPath:'sentAt'},direction:'ASCENDING'}], limit:500}};
+      const arr=await fbJ(`https://firestore.googleapis.com/v1/projects/${FBC.project}/databases/(default)/documents:runQuery`,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},body:JSON.stringify(body)});
+      const docs=(Array.isArray(arr)?arr:[]).filter(x=>x.document).map(x=>x.document);
+      let newHere=0, last=fbCur;
+      for(const d of docs){ const st=d.fields&&d.fields.sentAt&&d.fields.sentAt.timestampValue; if(st && st>last) last=st; if(FBR.has(d.name)) continue; FBR.set(d.name, fbRec(d.fields||{})); got++; newHere++; }
+      more = docs.length===500 && last>fbCur; fbCur=last;
+      if(!newHere) more=false;
+    }
+    fbLast=new Date(); fbErrP='';
+    if(got){
+      const add=fbMerge(S);
+      if(add){ FRESH=freshness(S, new Date()); save(); render(); if(typeof queueSnap==='function') queueSnap(); }
+    }
+    if(manual) showMsg(got?`新しい読み取り ${got}件を受け取りました`:'新しい読み取りはありません','info');
+  }catch(e){ fbErrP=String(e.message||e); if(manual) showMsg('受け取れませんでした（'+fbErrP+'）','err'); }
+  fbBusyP=false; fbPaint();
+}
+function fbPaint(){
+  const a=fbA(), st=document.getElementById('fbLive'); if(!st) return;
+  const hm=d=>`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}`;
+  st.textContent = !a ? '未ログイン' : fbErrP ? `受け取りエラー：${fbErrP}` : fbLast ? `受信中（最終 ${hm(fbLast)}・${FBR.size}件）` : '接続中…';
+  st.style.background = !a ? '' : fbErrP ? '#dc2626' : '#16a34a'; st.style.color = a ? '#fff' : '';
+  document.getElementById('fbLoginBtn').hidden=!!a; document.getElementById('fbPass').hidden=!!a; document.getElementById('fbEmail').hidden=!!a;
+  document.getElementById('fbLogoutBtn').hidden=!a; document.getElementById('fbNowBtn').hidden=!a;
+}
+document.getElementById('fbLoginBtn').addEventListener('click', fbLoginP);
+document.getElementById('fbLogoutBtn').addEventListener('click', fbLogoutP);
+document.getElementById('fbNowBtn').addEventListener('click', ()=>fbPoll(true));
+window.addEventListener('online', ()=>fbPoll());
+setInterval(()=>fbPoll(), 15e3); fbPaint(); setTimeout(()=>fbPoll(), 1500);
 </script>
 
