@@ -198,6 +198,12 @@ input.cmt{flex:1;width:100%;min-width:130px;min-height:34px;border:1px solid var
 input.cmt:not(:placeholder-shown){border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--surface));font-weight:700}
 input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 .ky{font-size:.78rem;font-weight:700;color:var(--accent)}.ky.none{color:var(--muted);font-weight:400}
+#andon{display:grid;gap:8px;margin:10px 0}
+#andon .an{border-radius:12px;padding:12px 16px;background:var(--bad);color:#fff;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;animation:anblink 1s steps(2) 3}
+#andon .an.wait{background:#f59e0b;color:#111;animation:none}
+#andon .an b{font-size:1.05em}
+#andon .an .btn{min-height:36px}
+@keyframes anblink{50%{opacity:.55}}
 .alarm{border-radius:12px;padding:14px 18px;background:var(--bad);color:#fff;font-weight:700;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
 .alarm.ok{background:var(--ok)}
 .alarm .btn{background:#fff;color:var(--bad);border-color:#fff}
@@ -207,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.36 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.37 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -296,7 +302,14 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       <button class="btn ghost sm" id="fbLogoutBtn" type="button" hidden>ログアウト</button>
       <button class="btn ghost sm" id="fbNowBtn" type="button" hidden>今すぐ受け取る</button>
     </div>
+    <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
+      <span class="meta" style="margin:0">あんどん：重複はすぐ、枝番の飛びは</span>
+      <input id="andonMin" type="number" min="0" max="30" step="1" style="width:64px;min-height:36px;padding:0 6px;border:1px solid var(--line);border-radius:8px">
+      <span class="meta" style="margin:0">分続いたら知らせる</span>
+      <label class="meta" style="margin:0;display:flex;gap:4px;align-items:center"><input id="andonSnd" type="checkbox"> 音を鳴らす</label>
+    </div>
   </section>
+  <section id="andon" hidden></section>
   <section class="alarm" id="alarm" hidden role="alert"></section>
 
 
@@ -803,6 +816,7 @@ function render(){
   document.getElementById("exceptions").innerHTML = ex.join("");
   document.getElementById("orderWarn").innerHTML="";   // v26.34：受注にないオーダー・期間より前は出さない
   document.getElementById("gbPanel").innerHTML="";   // v26.34：まとめは出さず、行をクリックしたときに出す
+  if(typeof andonCheck==="function") andonCheck(R);
 }
 function renderGb(R, L){
   const el=document.getElementById("gbPanel"); if(!el) return;
@@ -1980,5 +1994,83 @@ document.getElementById('fbLogoutBtn').addEventListener('click', fbLogoutP);
 document.getElementById('fbNowBtn').addEventListener('click', ()=>fbPoll(true));
 window.addEventListener('online', ()=>fbPoll());
 setInterval(()=>fbPoll(), 15e3); fbPaint(); setTimeout(()=>fbPoll(), 1500);
+/* ---------- あんどん v26.37 2026-12-14 ----------
+   ・重複（同じかんばんを別の時刻に2回読んだ。CSVの送り直しによる重なりは数えない＝dupsRe）：すぐ赤で知らせる
+   ・枝番の飛び（読んだ枝番の間が抜けている）：A.andonMin 分続いたら赤で知らせる。それまでは黄色で「確認中」
+     2台で同じ納番を分けて読んでいる途中は一時的に飛んで見えるため、すぐには鳴らさない（誤報であんどんが無視されないように）
+   ・今日読んだ分だけを見る。「確認した」を押した知らせは、その日は出さない（同じ枝番が新しく抜けたときは別の知らせ）
+   ・行の「開く」で、その品番の現物確認（枝番・端末・時刻）を開く */
+const AN_KEY='shukka-auto-andon-ack';
+const AN_SEEN=new Map();     // 知らせのキー → 初めて見つけた時刻（ms）
+let AN_LAST=null, AN_RANG=new Set();
+const anMin=()=>A.andonMin==null?2:Math.max(0,+A.andonMin||0), anSnd=()=>A.andonSnd==null?true:!!A.andonSnd;
+const anAck=()=>{ try{ const o=JSON.parse(localStorage.getItem(AN_KEY)||'{}'); const d=ymdOf(new Date()); return o.d===d ? o : {d, k:[]}; }catch(e){ return {d:ymdOf(new Date()), k:[]}; } };
+function anAckAdd(k){ const o=anAck(); if(!o.k.includes(k)) o.k.push(k); try{ localStorage.setItem(AN_KEY, JSON.stringify(o)); }catch(e){} }
+const anToday=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())}`; };
+function anItems(R){
+  const out=[], today=anToday();
+  for(const g of R.list){
+    if(g.status==='none') continue;
+    const where=`${g.maker}　${fmtDateW(g.date)}${g.bin?` 便${g.bin}`:''}　${[...g.sebango].join(' / ')}　${g.part}`;
+    for(const o of gbKeys(g,R)){
+      const nb=o.doc||'（番号なし）';
+      // 重複：今日の読取だけ
+      for(const d of o.dups){
+        if(!String(d.t||'').startsWith(today) && !String(d.first||'').startsWith(today)) continue;
+        out.push({kind:'dup', k:`dup|${g.key}|${nb}|${d.eda}|${d.first}|${d.t}`, g, text:`重複：納番 ${nb}　枝番 ${d.eda==null?'不明':d.eda}`, sub:`1回目＝${d.firstTn||''} ${hm(d.first)}　2回目＝${d.tn||''} ${hm(d.t)}`, where});
+      }
+      // 枝番の飛び：まだ残りがある納番で、読んだ枝番の「間」が抜けている
+      if(!o.remain) continue;
+      const have=[...o.edas.keys()].sort((a,b)=>a-b); if(have.length<2) continue;
+      let segs=[];
+      if(o.std){ const lo=have[0], hi=have[have.length-1]; let s1=null,p1=null;
+        for(const e of o.miss){ if(e<=lo||e>=hi) continue; if(s1===null){ s1=p1=e; } else if(e===p1+1){ p1=e; } else { segs.push([s1,p1]); s1=p1=e; } } if(s1!==null) segs.push([s1,p1]); }
+      else segs=o.gaps.filter(([a,b])=>b-a+1<=o.remain);   // 通し番号の納番：残り枚数以内の途切れだけ（ほかの納番の枝番との境目は除く）
+      for(const [a,b] of segs){
+        const prev=[...have].reverse().find(e=>e<a), next=have.find(e=>e>b);
+        const near=e=>{ const x=e!=null&&o.edas.get(e)&&o.edas.get(e)[0]; return x?`${e}枚目 ${x.tn} ${hm(x.t)}`:'なし'; };
+        out.push({kind:'gap', k:`gap|${g.key}|${nb}|${a}-${b}`, g, text:`枝番の飛び：納番 ${nb}　枝番 ${a===b?a:`${a}〜${b}`}（${b-a+1}枚）`, sub:`直前＝${near(prev)}　直後＝${near(next)}`, where});
+      }
+    }
+  }
+  return out;
+}
+function anBeep(){
+  if(!anSnd()) return;
+  try{ const ac=anBeep.ac||(anBeep.ac=new (window.AudioContext||window.webkitAudioContext)()); if(ac.state==='suspended') ac.resume();
+    for(let i=0;i<3;i++){ const o=ac.createOscillator(), v=ac.createGain(); o.type='square'; o.frequency.value=880; const t=ac.currentTime+i*0.35;
+      v.gain.setValueAtTime(0.0001,t); v.gain.exponentialRampToValueAtTime(0.25,t+0.02); v.gain.exponentialRampToValueAtTime(0.0001,t+0.25); o.connect(v).connect(ac.destination); o.start(t); o.stop(t+0.27); } }catch(e){}
+}
+function andonCheck(R){
+  if(R) AN_LAST=R; R=AN_LAST; const el=document.getElementById('andon'); if(!el||!R) return;
+  const items=anItems(R), now=Date.now(), ack=new Set(anAck().k), wait=anMin()*60e3, live=new Set();
+  const show=[]; let fresh=false;
+  for(const it of items){
+    live.add(it.k); if(ack.has(it.k)) continue;
+    if(!AN_SEEN.has(it.k)) AN_SEEN.set(it.k, now);
+    it.red = it.kind==='dup' || now-AN_SEEN.get(it.k)>=wait;
+    if(it.red && !AN_RANG.has(it.k)){ AN_RANG.add(it.k); fresh=true; }
+    show.push(it);
+  }
+  for(const k of [...AN_SEEN.keys()]) if(!live.has(k)){ AN_SEEN.delete(k); AN_RANG.delete(k); }   // 埋まった枝番は消す
+  show.sort((a,b)=>(b.red-a.red)||(a.kind<b.kind?-1:1));
+  el.hidden=!show.length;
+  el.innerHTML=show.map(it=>`<div class="an${it.red?'':' wait'}" role="alert"><span><b>${it.red?'⚠ ':'… 確認中 '}${esc(it.text)}</b><br>${esc(it.where)}<br>${esc(it.sub)}${it.red?'':`<br>（${Math.ceil((wait-(now-AN_SEEN.get(it.k)))/60e3)}分以内に埋まらなければ知らせます）`}</span><span style="display:flex;gap:6px"><button class="btn sm ghost" type="button" data-anopen="${esc(it.g.key)}">開く</button>${it.red?`<button class="btn sm" type="button" data-anack="${esc(it.k)}">確認した</button>`:''}</span></div>`).join('');
+  const nRed=show.filter(x=>x.red).length;
+  if(nRed) document.title=`【あんどん ${nRed}件】出荷漏れチェック`; else if(/あんどん/.test(document.title)) document.title='出荷漏れチェック';
+  if(fresh) anBeep();
+}
+document.addEventListener('click', e=>{
+  const a=e.target.closest&&e.target.closest('[data-anack]');
+  if(a){ anAckAdd(a.dataset.anack); andonCheck(); return; }
+  const o=e.target.closest&&e.target.closest('[data-anopen]');
+  if(o){ const k=o.dataset.anopen; UI.status='all'; UI.maker='all'; UI.bin='all'; UI.open.add(k); render();
+    const tr=[...document.querySelectorAll('tr.grp')].find(x=>x.dataset.k===k); if(tr) tr.scrollIntoView({behavior:'smooth', block:'center'}); }
+});
+(function(){ const m=document.getElementById('andonMin'), sd=document.getElementById('andonSnd');
+  m.value=anMin(); sd.checked=anSnd();
+  m.addEventListener('change', ()=>{ A.andonMin=Math.max(0,Math.min(30,+m.value||0)); m.value=A.andonMin; saveA(); andonCheck(); });
+  sd.addEventListener('change', ()=>{ A.andonSnd=sd.checked; saveA(); if(sd.checked) anBeep(); }); })();
+setInterval(()=>andonCheck(), 15e3);
 </script>
 
