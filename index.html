@@ -213,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.37 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.38 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -1904,7 +1904,7 @@ function initAutoUI(){
 const FBC={ key:'AIzaSyDsgLMNU4kryhz6SwgiN-M-3oYTQJKgcjg', project:'itsuwa-shukka', col:'scans' };
 const FB_KEY='shukka-auto-fb';
 const FBR=new Map();            // 受け取った読み取り（ドキュメント名 → 照合データ1件）
-let fbCur=null, fbTok='', fbExp=0, fbBusyP=false, fbLast=null, fbErrP='';
+let fbCur=null, fbTok='', fbExp=0, fbBusyP=false, fbLast=null, fbErrP='', fbLegacy=false;
 const fbA=()=>{ try{ return JSON.parse(localStorage.getItem(FB_KEY)||'null'); }catch(e){ return null; } };
 const fbSetA=v=>{ try{ v?localStorage.setItem(FB_KEY,JSON.stringify(v)):localStorage.removeItem(FB_KEY); }catch(e){} };
 async function fbJ(url, opt){ const r=await fetch(url,opt); const j=await r.json().catch(()=>({})); if(!r.ok){ if(r.status===401) fbTok=''; throw new Error((j.error&&(j.error.message||j.error))||('HTTP '+r.status)); } return j; }
@@ -1959,18 +1959,23 @@ async function fbPoll(manual){
   fbBusyP=true;
   try{
     const tok=await fbTokP();
-    if(!fbCur) fbCur=new Date(Date.now()-Math.max(1,A.ageDays||1)*864e5).toISOString();
-    let got=0, more=true, guard=0;
-    while(more && guard++<40){
-      // 端末の時計のずれと送信待ちを考え、前回の最後より2分前から読み直す（同じものは名前で除く）
-      const from=new Date(new Date(fbCur).getTime()-120e3).toISOString();
-      const body={structuredQuery:{from:[{collectionId:FBC.col}], where:{fieldFilter:{field:{fieldPath:'sentAt'},op:'GREATER_THAN',value:{timestampValue:from}}}, orderBy:[{field:{fieldPath:'sentAt'},direction:'ASCENDING'}], limit:500}};
+    const since=new Date(Date.now()-Math.max(1,A.ageDays||1)*864e5).toISOString();
+    let got=0;
+    const query=async (field, from)=>{
+      const body={structuredQuery:{from:[{collectionId:FBC.col}], where:{fieldFilter:{field:{fieldPath:field},op:'GREATER_THAN',value:{timestampValue:from}}}, orderBy:[{field:{fieldPath:field},direction:'ASCENDING'}], limit:500}};
       const arr=await fbJ(`https://firestore.googleapis.com/v1/projects/${FBC.project}/databases/(default)/documents:runQuery`,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},body:JSON.stringify(body)});
-      const docs=(Array.isArray(arr)?arr:[]).filter(x=>x.document).map(x=>x.document);
-      let newHere=0, last=fbCur;
-      for(const d of docs){ const st=d.fields&&d.fields.sentAt&&d.fields.sentAt.timestampValue; if(st && st>last) last=st; if(FBR.has(d.name)) continue; FBR.set(d.name, fbRec(d.fields||{})); got++; newHere++; }
-      more = docs.length===500 && last>fbCur; fbCur=last;
-      if(!newHere) more=false;
+      return (Array.isArray(arr)?arr:[]).filter(x=>x.document).map(x=>x.document); };
+    const take=d=>{ if(FBR.has(d.name)) return; FBR.set(d.name, fbRec(d.fields||{})); got++; };
+    const ts=(d,k)=>(d.fields&&d.fields[k]&&d.fields[k].timestampValue)||'';
+    // 前の版のgohin（srvAtなし）で送られた記録は、開いたときに1回だけ送信時刻（タブレットの時計）で受け取る
+    if(!fbLegacy){ let cur=since; for(let g=0;g<40;g++){ const docs=await query('sentAt',cur); docs.forEach(take); const l=docs.length?ts(docs[docs.length-1],'sentAt'):cur; if(docs.length<500||l<=cur) break; cur=l; } fbLegacy=true; }
+    // 新しい分は Firebase 側の時刻（srvAt）で探す。タブレットの時計がずれていても受け取り漏れが出ない（v26.38）
+    if(!fbCur) fbCur=since;
+    for(let g=0;g<40;g++){
+      const from=new Date(new Date(fbCur).getTime()-60e3).toISOString();
+      const docs=await query('srvAt',from); docs.forEach(take);
+      let last=fbCur; for(const d of docs){ const st=ts(d,'srvAt'); if(st>last) last=st; }
+      const more=docs.length===500 && last>fbCur; fbCur=last; if(!more) break;
     }
     fbLast=new Date(); fbErrP='';
     if(got){
