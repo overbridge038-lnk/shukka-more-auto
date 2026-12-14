@@ -213,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.38 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.39 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -1980,7 +1980,10 @@ async function fbPoll(manual){
     fbLast=new Date(); fbErrP='';
     if(got){
       const add=fbMerge(S);
-      if(add){ FRESH=freshness(S, new Date()); save(); render(); if(typeof queueSnap==='function') queueSnap(); }
+      if(add){ FRESH=freshness(S, new Date()); save(); render();
+        // 閲覧用ページ（職場PCが書き出す）も、合計（かんばん枚数・残り・過剰）と時刻を今の状態にして書き直す（v26.39）
+        if(LAST && typeof queueSnap==='function'){ const L=LAST.list, tot=L.reduce((a,g)=>a+g.plan,0), rem=L.reduce((a,g)=>a+g.remain,0), over=L.reduce((a,g)=>a+g.over,0);
+          SNAP_TOT={t0:new Date(), tot:{tot, rem, over, okAll: rem===0 && over===0 && !LAST.unplanned.length && !LAST.ngs.length}}; queueSnap(); } }
     }
     if(manual) showMsg(got?`新しい読み取り ${got}件を受け取りました`:'新しい読み取りはありません','info');
   }catch(e){ fbErrP=String(e.message||e); if(manual) showMsg('受け取れませんでした（'+fbErrP+'）','err'); }
