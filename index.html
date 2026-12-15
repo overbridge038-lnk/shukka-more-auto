@@ -213,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.40 自動照合 <span style="white-space:nowrap">版 2026-12-15</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.41 自動照合 <span style="white-space:nowrap">版 2026-12-15</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -294,7 +294,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       <h2><span class="step">LIVE</span>リアルタイム（誤品照合タブレットから直接受け取る）</h2>
       <span class="runstate" id="fbLive">未ログイン</span>
     </div>
-    <p class="meta">ログインすると、誤品照合タブレットで読んだかんばんを15秒ごとに受け取り、下の残り枚数にすぐ反映します。ドライブのCSVを待たずに、読み終わった時点で残りが分かります。受注データは今までどおり「今すぐ照合」で読み込みます。同じ読み取りがCSVとリアルタイムの両方にあっても、二重には数えません。パスワードはこの端末に保存しません。</p>
+    <p class="meta">ログインすると、誤品照合タブレットで読んだかんばんを30秒ごとに受け取り、下の残り枚数にすぐ反映します。ドライブのCSVを待たずに、読み終わった時点で残りが分かります。受注データは今までどおり「今すぐ照合」で読み込みます。同じ読み取りがCSVとリアルタイムの両方にあっても、二重には数えません。パスワードはこの端末に保存しません。</p>
     <div class="row" id="fbLoginRow" style="flex-wrap:wrap;gap:8px">
       <input id="fbEmail" type="email" value="shukka@itsuwa.local" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;min-width:220px">
       <input id="fbPass" type="password" placeholder="パスワード" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;min-width:160px">
@@ -1907,8 +1907,20 @@ const FBR=new Map();            // 受け取った読み取り（ドキュメン
 let fbCur=null, fbTok='', fbExp=0, fbBusyP=false, fbLast=null, fbErrP='';
 // 受け取った読み取りと「どこまで受け取ったか」をこの端末に残す。開き直しても全部を読み直さない（v26.40・Firebaseの読み取り回数を減らす）
 const FBR_KEY='shukka-auto-fbr';
-(function(){ try{ const o=JSON.parse(localStorage.getItem(FBR_KEY)||'null'); if(o&&o.cur){ fbCur=o.cur; (o.r||[]).forEach(([n,r])=>FBR.set(n,r)); } }catch(e){} })();
-function fbSaveR(since){ try{ for(const [n,r] of FBR) if(r._s && r._s<since) FBR.delete(n); localStorage.setItem(FBR_KEY, JSON.stringify({cur:fbCur, r:[...FBR]})); }catch(e){} }
+// v26.41：「どこまで受け取ったか」は小さい別のキーにも残す（受け取った一覧が大きくて保存できなくても、位置は消えない＝全部の読み直しを防ぐ）
+const FBCUR_KEY='shukka-auto-fbcur';
+(function(){ try{ const o=JSON.parse(localStorage.getItem(FBR_KEY)||'null'); if(o&&o.cur){ fbCur=o.cur; (o.r||[]).forEach(([n,r])=>FBR.set(n,r)); } }catch(e){}
+  try{ const c=localStorage.getItem(FBCUR_KEY); if(c && (!fbCur || c>fbCur)) fbCur=c; }catch(e){} })();
+// はじめて受け取る端末（位置が残っていない）や、長く閉じていた端末は「今日の0時」か「12時間前」の早いほうからだけ読む（v26.41）。
+// それより前の読み取りは、ドライブのCSV（今すぐ照合）で入る。前は更新日の日数（7日）分を全部読み直し、1回で約9,000回の読み取りになっていた
+function fbFloor(){ const d=new Date(); d.setHours(0,0,0,0); return new Date(Math.min(d.getTime(), Date.now()-12*3600e3)).toISOString(); }
+function fbSaveCur(){ try{ if(fbCur) localStorage.setItem(FBCUR_KEY, fbCur); }catch(e){} }
+function fbSaveR(since){ fbSaveCur();
+  for(const [n,r] of FBR) if(r._s && r._s<since) FBR.delete(n);
+  const put=()=>localStorage.setItem(FBR_KEY, JSON.stringify({cur:fbCur, r:[...FBR]}));
+  try{ put(); }catch(e){
+    // 入りきらないときは、古い分（fbFloor より前＝ドライブのCSVで入る分）を端末から外して、もう一度だけ保存する
+    try{ const f=fbFloor(); for(const [n,r] of FBR) if(r._s && r._s<f) FBR.delete(n); put(); }catch(e2){} } }
 const fbA=()=>{ try{ return JSON.parse(localStorage.getItem(FB_KEY)||'null'); }catch(e){ return null; } };
 const fbSetA=v=>{ try{ v?localStorage.setItem(FB_KEY,JSON.stringify(v)):localStorage.removeItem(FB_KEY); }catch(e){} };
 async function fbJ(url, opt){ const r=await fetch(url,opt); const j=await r.json().catch(()=>({})); if(!r.ok){ if(r.status===401) fbTok=''; throw new Error((j.error&&(j.error.message||j.error))||('HTTP '+r.status)); } return j; }
@@ -1957,8 +1969,10 @@ function fbMerge(N){
   }
   return add;
 }
+let fbPollAt=0;
 async function fbPoll(manual){
   if(fbBusyP || !fbA()) { fbPaint(); return; }
+  fbPollAt=Date.now();
   if(!navigator.onLine){ fbErrP='オフライン'; fbPaint(); return; }
   fbBusyP=true;
   try{
@@ -1972,7 +1986,7 @@ async function fbPoll(manual){
     const ts=(d,k)=>(d.fields&&d.fields[k]&&d.fields[k].timestampValue)||'';
     const take=d=>{ if(FBR.has(d.name)) return; const r=fbRec(d.fields||{}); r._s=ts(d,'srvAt'); FBR.set(d.name, r); got++; };
     // 新しい分だけを Firebase 側の時刻（srvAt）で探す。前回の続きから5秒だけ重ねる（v26.40：無料枠に収めるため。前は60秒重ねて毎回読み直していた）
-    if(!fbCur || fbCur<since) fbCur=since;
+    { const fl=fbFloor(); if(!fbCur || fbCur<fl) fbCur=fl; }
     for(let g=0;g<40;g++){
       const from=new Date(new Date(fbCur).getTime()-5e3).toISOString();
       const docs=await query('srvAt',from); docs.forEach(take);
@@ -2004,7 +2018,10 @@ document.getElementById('fbLoginBtn').addEventListener('click', fbLoginP);
 document.getElementById('fbLogoutBtn').addEventListener('click', fbLogoutP);
 document.getElementById('fbNowBtn').addEventListener('click', ()=>fbPoll(true));
 window.addEventListener('online', ()=>fbPoll());
-setInterval(()=>fbPoll(), 15e3); fbPaint(); setTimeout(()=>fbPoll(), 1500);
+// 受け取りは、画面を見ているときは30秒ごと、ほかのタブ・最小化のときは60秒ごと（v26.41：前は15秒ごと。何も無くても1回ごとに読み取り1回に数えられる）
+// 隠れているときも止めない（職場PCの閲覧用ページとあんどんのため）。画面に戻ったらすぐ受け取る
+setInterval(()=>{ if(Date.now()-fbPollAt >= (document.hidden?60e3:30e3)-1e3) fbPoll(); }, 5e3); fbPaint(); setTimeout(()=>fbPoll(), 1500);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && Date.now()-fbPollAt>10e3) fbPoll(); });
 /* ---------- あんどん v26.37 2026-12-14 ----------
    ・重複（同じかんばんを別の時刻に2回読んだ。CSVの送り直しによる重なりは数えない＝dupsRe）：すぐ赤で知らせる
    ・枝番の飛び（読んだ枝番の間が抜けている）：A.andonMin 分続いたら赤で知らせる。それまでは黄色で「確認中」
