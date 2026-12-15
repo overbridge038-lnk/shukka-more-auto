@@ -213,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.39 自動照合 <span style="white-space:nowrap">版 2026-12-14</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.40 自動照合 <span style="white-space:nowrap">版 2026-12-15</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -1904,7 +1904,11 @@ function initAutoUI(){
 const FBC={ key:'AIzaSyDsgLMNU4kryhz6SwgiN-M-3oYTQJKgcjg', project:'itsuwa-shukka', col:'scans' };
 const FB_KEY='shukka-auto-fb';
 const FBR=new Map();            // 受け取った読み取り（ドキュメント名 → 照合データ1件）
-let fbCur=null, fbTok='', fbExp=0, fbBusyP=false, fbLast=null, fbErrP='', fbLegacy=false;
+let fbCur=null, fbTok='', fbExp=0, fbBusyP=false, fbLast=null, fbErrP='';
+// 受け取った読み取りと「どこまで受け取ったか」をこの端末に残す。開き直しても全部を読み直さない（v26.40・Firebaseの読み取り回数を減らす）
+const FBR_KEY='shukka-auto-fbr';
+(function(){ try{ const o=JSON.parse(localStorage.getItem(FBR_KEY)||'null'); if(o&&o.cur){ fbCur=o.cur; (o.r||[]).forEach(([n,r])=>FBR.set(n,r)); } }catch(e){} })();
+function fbSaveR(since){ try{ for(const [n,r] of FBR) if(r._s && r._s<since) FBR.delete(n); localStorage.setItem(FBR_KEY, JSON.stringify({cur:fbCur, r:[...FBR]})); }catch(e){} }
 const fbA=()=>{ try{ return JSON.parse(localStorage.getItem(FB_KEY)||'null'); }catch(e){ return null; } };
 const fbSetA=v=>{ try{ v?localStorage.setItem(FB_KEY,JSON.stringify(v)):localStorage.removeItem(FB_KEY); }catch(e){} };
 async function fbJ(url, opt){ const r=await fetch(url,opt); const j=await r.json().catch(()=>({})); if(!r.ok){ if(r.status===401) fbTok=''; throw new Error((j.error&&(j.error.message||j.error))||('HTTP '+r.status)); } return j; }
@@ -1965,18 +1969,17 @@ async function fbPoll(manual){
       const body={structuredQuery:{from:[{collectionId:FBC.col}], where:{fieldFilter:{field:{fieldPath:field},op:'GREATER_THAN',value:{timestampValue:from}}}, orderBy:[{field:{fieldPath:field},direction:'ASCENDING'}], limit:500}};
       const arr=await fbJ(`https://firestore.googleapis.com/v1/projects/${FBC.project}/databases/(default)/documents:runQuery`,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},body:JSON.stringify(body)});
       return (Array.isArray(arr)?arr:[]).filter(x=>x.document).map(x=>x.document); };
-    const take=d=>{ if(FBR.has(d.name)) return; FBR.set(d.name, fbRec(d.fields||{})); got++; };
     const ts=(d,k)=>(d.fields&&d.fields[k]&&d.fields[k].timestampValue)||'';
-    // 前の版のgohin（srvAtなし）で送られた記録は、開いたときに1回だけ送信時刻（タブレットの時計）で受け取る
-    if(!fbLegacy){ let cur=since; for(let g=0;g<40;g++){ const docs=await query('sentAt',cur); docs.forEach(take); const l=docs.length?ts(docs[docs.length-1],'sentAt'):cur; if(docs.length<500||l<=cur) break; cur=l; } fbLegacy=true; }
-    // 新しい分は Firebase 側の時刻（srvAt）で探す。タブレットの時計がずれていても受け取り漏れが出ない（v26.38）
-    if(!fbCur) fbCur=since;
+    const take=d=>{ if(FBR.has(d.name)) return; const r=fbRec(d.fields||{}); r._s=ts(d,'srvAt'); FBR.set(d.name, r); got++; };
+    // 新しい分だけを Firebase 側の時刻（srvAt）で探す。前回の続きから5秒だけ重ねる（v26.40：無料枠に収めるため。前は60秒重ねて毎回読み直していた）
+    if(!fbCur || fbCur<since) fbCur=since;
     for(let g=0;g<40;g++){
-      const from=new Date(new Date(fbCur).getTime()-60e3).toISOString();
+      const from=new Date(new Date(fbCur).getTime()-5e3).toISOString();
       const docs=await query('srvAt',from); docs.forEach(take);
       let last=fbCur; for(const d of docs){ const st=ts(d,'srvAt'); if(st>last) last=st; }
       const more=docs.length===500 && last>fbCur; fbCur=last; if(!more) break;
     }
+    if(got) fbSaveR(since);
     fbLast=new Date(); fbErrP='';
     if(got){
       const add=fbMerge(S);
