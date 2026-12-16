@@ -153,7 +153,7 @@ details.panel>*+*{margin-top:10px}
 .note{font-size:.8rem;color:var(--muted);margin:0}
 textarea#csvbox{width:100%;min-height:120px;font-family:var(--mono);font-size:.75rem;background:var(--surface2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-.prange{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}.prange label{display:flex;align-items:center;gap:4px;font-size:.75rem;color:var(--muted)}.prange .sel{min-height:34px;font-size:.8rem}
+.prange{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}.prange label{display:flex;align-items:center;gap:4px;font-size:.75rem;color:var(--muted)}.prange .sel{min-height:34px;font-size:.8rem}.prange .lock{font-size:.75rem;color:var(--muted);word-break:auto-phrase}.prange .sel:disabled{opacity:1;background:#eef1f5;color:inherit}
 .autop{border:2px solid var(--accent)}
 .autohead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
 .runstate{font-weight:700;font-size:.85rem;padding:4px 12px;border-radius:999px;background:var(--surface2);color:var(--muted);border:1px solid var(--line)}
@@ -213,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.41 自動照合 <span style="white-space:nowrap">版 2026-12-15</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.42 自動照合 <span style="white-space:nowrap">版 2026-12-16</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -395,7 +395,7 @@ const KEY = "shukka-more-check-v3";
 
 /* ---------- state ---------- */
 let S = { plans:[], files:[], records:[], from:"", to:"", sample:false };
-let UI = { status:"all", maker:"all", bin:"all", open:new Set() };
+let UI = { status:"all", maker:"all", bin:"all", open:new Set(), unlock:new Set() };
 const blank = () => ({ plans:[], files:[], records:[], from:"", to:"", sample:false });
 
 const slotLabel = s => `${fmtDateW(s.date)}${s.bin?`${s.bin}便`:""}`;
@@ -751,8 +751,9 @@ function render(){
     const dates=[...new Set(p.rows.map(r=>r.date))].sort().map(fmtDate).join("・");
     const pi=R.plans.find(x=>x.id===p.id);
     const opts=pi.slots.map(s=>`<option value="${esc(s.key)}">${esc(slotLabel(s))}</option>`);
-    const sel=(w,i)=>`<select class="sel" data-pid="${esc(p.id)}" data-w="${w}" aria-label="${esc(p.name)} ${w==="from"?"開始":"終了"}">${opts.map((o,j)=>j===i?o.replace("<option","<option selected"):o).join("")}</select>`;
-    return `<li><span><b>${esc(p.makers.join("、"))}</b><br>${esc(p.name)}<br><span class="mono">${p.rows.length}行・${p.rows.reduce((a,r)=>a+r.cards,0).toLocaleString()}枚</span>　${esc(p.dateCol||"日付")}：${esc(dates)}${p.cardsFrom!=="かんばん枚数"?`<br>枚数＝${esc(p.cardsFrom)}`:""}<span class="prange"><label>開始 ${sel("from",pi.lo)}</label><span aria-hidden="true">～</span><label>終了 ${sel("to",pi.hi)}</label></span></span><button class="x" type="button" data-rmp="${esc(p.id)}" aria-label="${esc(p.name)}を外す">×</button></li>`; }).join("")
+    const lr=(A.ranges||{})[planKey(p)], locked=!!(lr && lr.day===ymdOf(new Date()) && !UI.unlock.has(planKey(p)));
+    const sel=(w,i)=>`<select class="sel" data-pid="${esc(p.id)}" data-w="${w}"${locked?" disabled":""} aria-label="${esc(p.name)} ${w==="from"?"開始":"終了"}">${opts.map((o,j)=>j===i?o.replace("<option","<option selected"):o).join("")}</select>`;
+    return `<li><span><b>${esc(p.makers.join("、"))}</b><br>${esc(p.name)}<br><span class="mono">${p.rows.length}行・${p.rows.reduce((a,r)=>a+r.cards,0).toLocaleString()}枚</span>　${esc(p.dateCol||"日付")}：${esc(dates)}${p.cardsFrom!=="かんばん枚数"?`<br>枚数＝${esc(p.cardsFrom)}`:""}<span class="prange"><label>開始 ${sel("from",pi.lo)}</label><span aria-hidden="true">～</span><label>終了 ${sel("to",pi.hi)}</label>${locked?`<span class="lock">🔒 固定中${lr.shifted?`（${esc(fmtDateW(lr.shifted))}の選び方を1日ずらした）`:""}</span><button class="btn sm ghost" type="button" data-unlock="${esc(planKey(p))}">変える</button>`:""}</span></span><button class="x" type="button" data-rmp="${esc(p.id)}" aria-label="${esc(p.name)}を外す">×</button></li>`; }).join("")
     : `<li><span>未読込：まず受注データを追加してください</span></li>`;
 
   const fl=document.getElementById("fileList");
@@ -976,11 +977,25 @@ async function addPlans(files){
       const existing=new Set(S.plans.flatMap(x=>x.rows.map(rowKey)));
       const before=p.rows.length; p.rows=p.rows.filter(r=>!existing.has(rowKey(r)));
       if(!p.rows.length){ msgs.push(`${file.name}：すでに読み込み済み`); continue; }
-      S.plans.push(p);
+      p.manual=true; S.plans.push(p);
       msgs.push(`${p.makers.join("、")}：${p.rows.length}行を追加${before>p.rows.length?`（重複${before-p.rows.length}行は除外）`:""}`);
     }catch(e){ msgs.push(`${file.name}：読めませんでした（${e.message}）`); }
   }
   UI.open.clear(); save(); render(); showMsg(msgs.join(" ／ "), msgs.some(m=>m.includes("読めません"))?"err":"info");
+  driveCheck([...files].map(f=>f.name).filter(n=>S.plans.some(p=>p.manual && p.name===n)));
+}
+// v26.42：「受注データを追加」で入れたファイルは、この画面の中だけ。「今すぐ照合」・自動の照合はマイドライブ（選んだフォルダー）だけで作り直すので消える。
+// マイドライブに同じ名前のファイルがなければ注意を出す（入れ忘れのポカヨケ）
+async function driveCheck(names){
+  if(!names.length) return;
+  const tail=`このままだと「今すぐ照合」・自動の照合で消えます。G:\\マイドライブ に入れてください。`;
+  if(!DIR || GAS || PERM!=="granted"){ alarm(`「${names.join("」「")}」は、この画面に足しただけです。${tail}`, false); return; }
+  try{
+    const all=await tmo(listFiles(DIR, A.sub?1:0, ""),20e3,"マイドライブの確認");
+    const have=new Set(all.map(f=>f.name));
+    const miss=names.filter(n=>!have.has(n));
+    if(miss.length) alarm(`「${miss.join("」「")}」はマイドライブに入っていません。${tail}`, false);
+  }catch(e){}
 }
 async function addScans(files){
   if(S.sample) S=blank();
@@ -1022,6 +1037,7 @@ document.addEventListener("click", e=>{
   if(e.target.closest("input.cmt,select.cmsel")) return;   // コメント欄の操作では行を開閉しない
   const t=e.target.closest("button,tr.grp"); if(!t) return;
   if(t.dataset.rm){ const id=t.dataset.rm; S.files=S.files.filter(f=>f.id!==id); S.records=S.records.filter(r=>r.f!==id); S.sample=false; save(); render(); return; }
+  if(t.dataset.unlock){ UI.unlock.add(t.dataset.unlock); render(); return; }
   if(t.dataset.rmp){ S.plans=S.plans.filter(p=>p.id!==t.dataset.rmp); S.sample=false; save(); render(); return; }
   if(t.dataset.st){ UI.status=t.dataset.st; render(); return; }
   if(t.dataset.mk){ UI.maker=t.dataset.mk; UI.bin="all"; render(); return; }
@@ -1153,6 +1169,7 @@ function loadA(){ try{ const t=localStorage.getItem(AKEY); if(t) A=Object.assign
   // v26.3：スキャナー（HTRESULT・SUISUI）の照合結果も読む
   if(A.scanKw==="誤品照合"){ A.scanKw="誤品照合、HTRESULT、SUISUI"; saveA(); } }
 const $ = id => document.getElementById(id);
+const ymdDate = s => new Date(+s.slice(0,4), +s.slice(4,6)-1, +s.slice(6,8));
 const ymdOf = d => `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}`;
 const hmOf = d => `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
 const stamp = d => `${ymdOf(d)}_${hmOf(d).replace(":","")}`;
@@ -1197,6 +1214,22 @@ function applyRange(p, today){
   if(mr && mr.day===today){
     const ks=slots.map(s=>s.key); let f=ks.indexOf(mr.from), e=ks.indexOf(mr.to);
     if(f>=0 || e>=0){ if(f<0) f=0; if(e<0) e=ks.length-1; if(f>e) [f,e]=[e,f]; p.from=ks[f]; p.to=ks[e]; return true; }
+  }
+  // v26.42：前の日に選んだ範囲は、日付を今日までずらして使い、固定する（毎日選び直さない・照合のたびにずれない）
+  // 例：12/15に「12/15 1便～12/15 1便」→ 12/16は「12/16 1便～12/16 1便」。その便がなければ近い便に合わせる
+  if(mr && mr.day && mr.day<today && mr.from && mr.to){
+    const dd=Math.round((ymdDate(today)-ymdDate(mr.day))/864e5);
+    if(dd>0 && dd<=7){
+      const sh=k=>{ const [d,b]=k.split("|"); const x=ymdDate(d); x.setDate(x.getDate()+dd); return {date:ymdOf(x), bin:b}; };
+      const cmp=(s,t)=> s.date.localeCompare(t.date) || (+s.bin||0)-(+t.bin||0);
+      const tf=sh(mr.from), tt=sh(mr.to);
+      const f=slots.find(s=>cmp(s,tf)>=0), e=[...slots].reverse().find(s=>cmp(s,tt)<=0);
+      if(f && e && cmp(f,e)<=0){
+        p.from=f.key; p.to=e.key;
+        A.ranges[planKey(p)]={from:f.key, to:e.key, day:today, shifted:mr.day}; saveA();
+        return true;
+      }
+    }
   }
   const fi=dates.findIndex(d=>d>=today);
   if(fi<0) return false;
@@ -1287,11 +1320,20 @@ async function runOnce(trigger){
       N.files.push({id, name:f.path, hash:h, count:recs.length, types, at:new Date(f.mod).toISOString()});
       for(const r of recs){ r.f=id; N.records.push(r); }
     }
+    // v26.42：マイドライブにない受注データの注意。①前の画面で「受注データを追加」した分がマイドライブにない ②前の日に範囲を選んでいたメーカーの受注がない
+    const driveMiss=[];
+    const fnames=new Set(planF.map(f=>f.path.split("\\").pop()));
+    for(const p of (S.plans||[])) if(p.manual && !fnames.has(p.name) && !N.plans.some(x=>planKey(x)===planKey(p))) driveMiss.push(`${planKey(p)}（${p.name}）`);
+    for(const [k,r] of Object.entries(A.ranges||{})){
+      if(!r || !r.day || r.day>=today || (ymdDate(today)-ymdDate(r.day))/864e5>7) continue;
+      if(!N.plans.some(x=>planKey(x)===k) && !driveMiss.some(m=>m.startsWith(k+"（"))) driveMiss.push(k);
+    }
+    if(driveMiss.length) notes.unshift(`マイドライブに受注データがありません：${driveMiss.join("・")}`);
     fbMerge(N);   // リアルタイム（Firebase）で受け取った読み取りも加える（CSVと同じ読み取りは端末名＋通し番号で1回だけ）
     FRESH=freshness(N, t0);
     if(!N.plans.length) throw new Error(`受注データが見つかりません（ファイル名に「${A.planKw}」、過去${A.ageDays}日以内）`);
 
-    S=N; UI.status="all"; UI.maker="all"; UI.bin="all"; UI.open.clear(); save(); render();
+    S=N; UI.status="all"; UI.maker="all"; UI.bin="all"; UI.open.clear(); UI.unlock.clear(); save(); render();
     const R=LAST, L=R.list;
     const tot=L.reduce((a,g)=>a+g.plan,0), rem=L.reduce((a,g)=>a+g.remain,0), over=L.reduce((a,g)=>a+g.over,0);
     const okAll = rem===0 && over===0 && !R.unplanned.length && !R.ngs.length;
@@ -1312,6 +1354,7 @@ async function runOnce(trigger){
     if(lost.length){ entry.text += `　※届いていない読取があります：${lost.map(x=>`${x.name} 通し番号${x.gaps.map(g=>g.from===g.to?g.from:`${g.from}～${g.to}`).join("、")}（${x.lost}件・${x.gaps.map(g=>`${g.after}～${g.before}頃`).join("、")}）`).join("／")}。その端末から全データを書き出してDriveへ送ってください`; entry.ok=false; }
     const stale=FRESH.filter(x=>x.stale);
     if(stale.length) entry.text += `　※最後の読み取りから${FRESH_MIN}分以上Driveに上がっていない端末：${stale.map(x=>`${x.name}（${x.last.slice(11,16)}）`).join("・")}。残りの中には、読み取り済みでまだアップされていない分が含まれます`;
+    if(driveMiss.length){ entry.text += `　※マイドライブに受注データがありません：${driveMiss.join("・")}。G:\\マイドライブ に入れて、もう一度「今すぐ照合」を押してください`; entry.ok=false; }
     if(skipped.length){ entry.text += `　※Googleドライブの同期中で読めなかったファイル ${skipped.length}件（次の照合で読みます）`; notes.push(...skipped.map(x=>`同期中で読めず：${x}`)); }
     if(notes.length) entry.notes=notes;
     alarm(`${hmOf(t0)} ${trigger}　${entry.text}`, entry.ok);
