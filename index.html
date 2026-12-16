@@ -213,7 +213,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.42 自動照合 <span style="white-space:nowrap">版 2026-12-16</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.43 自動照合 <span style="white-space:nowrap">版 2026-12-16</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -306,8 +306,10 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       <span class="meta" style="margin:0">あんどん：重複はすぐ、枝番の飛びは</span>
       <input id="andonMin" type="number" min="0" max="30" step="1" style="width:64px;min-height:36px;padding:0 6px;border:1px solid var(--line);border-radius:8px">
       <span class="meta" style="margin:0">分続いたら知らせる</span>
-      <label class="meta" style="margin:0;display:flex;gap:4px;align-items:center"><input id="andonSnd" type="checkbox"> 音を鳴らす</label>
+      <label class="meta" style="margin:0;display:flex;gap:4px;align-items:center"><input id="andonSnd" type="checkbox"> 音と声で知らせる（「確認した」まで30秒ごと）</label>
+      <button class="btn ghost sm" id="andonTest" type="button">音を試す</button>
     </div>
+    <p class="msg err" id="andonMute" hidden style="word-break:auto-phrase">🔇 このままでは音が出ません。画面のどこかを1回クリックしてください（ブラウザーは、開いたあと1回さわるまで音を出せません）。</p>
   </section>
   <section id="andon" hidden></section>
   <section class="alarm" id="alarm" hidden role="alert"></section>
@@ -2106,6 +2108,23 @@ function anItems(R){
   }
   return out;
 }
+// v26.43：赤のあんどんがあるあいだ、30秒ごとに音＋声（日本語の読み上げ）で知らせる。「確認した」か、埋まると止まる
+// データが届いていない知らせ（alarm）では鳴らさない
+const AN_REP=30e3; let AN_BEEP_AT=0;
+const anActive=()=>!(navigator.userActivation && !navigator.userActivation.hasBeenActive);
+function anMutePaint(need){ const m=document.getElementById('andonMute'); if(m) m.hidden=!(need && anSnd() && !anActive()); }
+function anSay(text){
+  try{ if(!('speechSynthesis' in window)) return; const ss=window.speechSynthesis; ss.cancel();
+    const u=new SpeechSynthesisUtterance(text); u.lang='ja-JP'; u.rate=1; u.volume=1;
+    const v=ss.getVoices().find(x=>/^ja/i.test(x.lang)); if(v) u.voice=v; ss.speak(u); }catch(e){}
+}
+function anAlert(reds){
+  if(!anSnd() || !reds.length) return;
+  AN_BEEP_AT=Date.now(); anBeep();
+  const nd=reds.filter(x=>x.kind==='dup').length, ng=reds.length-nd;
+  const t=[ng?'枝番の抜けがあります':'', nd?'枝番の重複があります':''].filter(Boolean).join('。');
+  setTimeout(()=>anSay(t+'。確認してください。'), 1100);
+}
 function anBeep(){
   if(!anSnd()) return;
   try{ const ac=anBeep.ac||(anBeep.ac=new (window.AudioContext||window.webkitAudioContext)()); if(ac.state==='suspended') ac.resume();
@@ -2129,8 +2148,12 @@ function andonCheck(R){
   el.innerHTML=show.map(it=>`<div class="an${it.red?'':' wait'}" role="alert"><span><b>${it.red?'⚠ ':'… 確認中 '}${esc(it.text)}</b><br>${esc(it.where)}<br>${esc(it.sub)}${it.red?'':`<br>（${Math.ceil((wait-(now-AN_SEEN.get(it.k)))/60e3)}分以内に埋まらなければ知らせます）`}</span><span style="display:flex;gap:6px"><button class="btn sm ghost" type="button" data-anopen="${esc(it.g.key)}">開く</button>${it.red?`<button class="btn sm" type="button" data-anack="${esc(it.k)}">確認した</button>`:''}</span></div>`).join('');
   const nRed=show.filter(x=>x.red).length;
   if(nRed) document.title=`【あんどん ${nRed}件】出荷漏れチェック`; else if(/あんどん/.test(document.title)) document.title='出荷漏れチェック';
-  if(fresh) anBeep();
+  const reds=show.filter(x=>x.red);
+  if(fresh || (reds.length && now-AN_BEEP_AT>=AN_REP-1e3)) anAlert(reds);
+  anMutePaint(reds.length>0 || document.getElementById('andonSnd').checked);
 }
+['pointerdown','keydown'].forEach(ev=>document.addEventListener(ev, ()=>{ try{ if(anBeep.ac && anBeep.ac.state==='suspended') anBeep.ac.resume(); }catch(e){} setTimeout(()=>anMutePaint(false),0); }, {capture:true}));
+document.getElementById('andonTest').addEventListener('click', ()=>{ const o=A.andonSnd; A.andonSnd=true; anBeep(); setTimeout(()=>{ anSay('枝番の抜けがあります。確認してください。'); A.andonSnd=o; },1100); });
 document.addEventListener('click', e=>{
   const a=e.target.closest&&e.target.closest('[data-anack]');
   if(a){ anAckAdd(a.dataset.anack); andonCheck(); return; }
@@ -2141,7 +2164,7 @@ document.addEventListener('click', e=>{
 (function(){ const m=document.getElementById('andonMin'), sd=document.getElementById('andonSnd');
   m.value=anMin(); sd.checked=anSnd();
   m.addEventListener('change', ()=>{ A.andonMin=Math.max(0,Math.min(30,+m.value||0)); m.value=A.andonMin; saveA(); andonCheck(); });
-  sd.addEventListener('change', ()=>{ A.andonSnd=sd.checked; saveA(); if(sd.checked) anBeep(); }); })();
+  sd.addEventListener('change', ()=>{ A.andonSnd=sd.checked; saveA(); if(sd.checked) anBeep(); anMutePaint(sd.checked); }); anMutePaint(sd.checked); })();
 setInterval(()=>andonCheck(), 15e3);
 </script>
 
