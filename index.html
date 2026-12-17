@@ -127,6 +127,31 @@ a.gbopen{text-decoration:none;display:inline-flex;align-items:center;min-height:
 .gbitem{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px}.gbhd{font-size:.88rem}
 .gbf{font-size:.76rem}
 @media print{ body.pgb .wrap>*:not(#gbPanel){display:none!important} body.pgb #gbPrint{display:none} body.pgb details.panel>*{display:block} }
+/* v26.44：異常処置指示書（A4縦） */
+.insrow{align-items:center;gap:10px;flex-wrap:wrap}.insrow .note{margin:0;word-break:auto-phrase}
+.insdlg{border:1px solid var(--line);border-radius:10px;padding:16px;max-width:min(560px,94vw);background:var(--bg,#fff);color:inherit}
+.insdlg::backdrop{background:rgba(0,0,0,.35)}.insbins{display:grid;gap:6px;margin:8px 0 12px;max-height:50vh;overflow:auto}
+.insbins label{display:flex;gap:8px;align-items:center;font-size:.92rem}
+@page{size:A4 portrait;margin:9mm}
+@media print{ body.pins .wrap>*:not(#insSheet){display:none!important} body.pins #insSheet{display:block!important} body.pins{background:#fff!important;color:#000!important} body.pins .wrap{padding:0!important;max-width:none!important} }
+#insSheet{font-family:"BIZ UDPGothic",sans-serif;color:#000;background:#fff;font-size:9.6pt;line-height:1.35;word-break:auto-phrase;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#insSheet .ih{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #b3261e;padding-bottom:3px}
+#insSheet h1{font-size:17pt;margin:0}#insSheet .im{font-size:8.5pt;text-align:right}
+#insSheet .lead{background:#fde7e5;border-left:6px solid #b3261e;padding:5px 8px;margin:6px 0;font-size:10.5pt}
+#insSheet h2{font-size:11pt;margin:8px 0 3px;border-left:5px solid #1f4e79;padding-left:6px}
+#insSheet table{width:100%;min-width:0;border-collapse:collapse;font-size:9pt;table-layout:fixed}#insSheet td{overflow-wrap:anywhere}#insSheet .big{font-size:11pt}
+#insSheet th,#insSheet td{border:1px solid #555;padding:2px 4px;vertical-align:middle;white-space:normal}
+#insSheet th{background:#e8edf3;color:#000;font-weight:700;font-size:8.5pt;position:static;letter-spacing:0;text-align:center}
+#insSheet{width:190mm}#insSheet p,#insSheet ol,#insSheet div{max-width:none}#insSheet tr{break-inside:avoid}
+#insSheet .big{font-family:"JetBrains Mono",monospace;font-weight:700;font-size:12pt}
+#insSheet .mono{font-family:"JetBrains Mono",monospace}
+#insSheet .c{text-align:center}#insSheet small{font-size:7.5pt}
+#insSheet tr.none td{background:#fde7e5}#insSheet tr.part td{background:#fff3d6}#insSheet tr.over td{background:#efe3f7}
+#insSheet .tag{display:inline-block;padding:1px 6px;border-radius:4px;color:#fff;font-weight:700;font-size:8.5pt;white-space:nowrap}
+#insSheet .tag.none{background:#b3261e}#insSheet .tag.part{background:#a86400}#insSheet .tag.over{background:#6a1b9a}
+#insSheet ol{margin:2px 0 0 1.4em;padding:0}#insSheet li{margin:1px 0}
+#insSheet .ml{font-size:8pt;margin:2px 0}#insSheet .rec td{height:20px}#insSheet .foot{font-size:7.5pt;margin-top:4px}
+#insSheet .miss{color:#b3261e;font-weight:700}
 .pill{display:inline-block;font-size:.74rem;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
 .pill.none{background:var(--bad-soft);color:var(--bad)}
 .pill.part{background:var(--warn-soft);color:var(--warn)}
@@ -213,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.43 自動照合 <span style="white-space:nowrap">版 2026-12-16</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.44 自動照合 <span style="white-space:nowrap">版 2026-12-17</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -349,6 +374,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
   <section id="orderWarn" hidden></section>
   <section id="binSummary" hidden></section>
   <section id="gbPanel" hidden></section>
+  <section id="insSheet" hidden></section>
 
   <section style="display:grid;gap:10px">
     <div class="toolbar">
@@ -356,6 +382,13 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       <div class="chips" id="makerChips"></div>
     </div>
     <div class="chips" id="binChips"></div>
+    <div class="row insrow"><button class="btn ghost" id="insBtn" type="button">📋 異常処置指示書（A4）</button><span class="note">残り（未出荷・途中）・過剰・二重読みのある便を選んで、オーダーNo・納入番号・協豊背番号を1枚にまとめて印刷します。</span></div>
+    <dialog id="insDlg" class="insdlg"><form method="dialog">
+      <b>異常処置指示書に入れる便</b>
+      <p class="note">出荷時刻をすぎた便・止まっている便を選んでください。</p>
+      <div id="insBins" class="insbins"></div>
+      <div class="row"><button class="btn" id="insGo" type="button">印刷する</button><button class="btn ghost" value="cancel">やめる</button></div>
+    </form></dialog>
     <div hidden>
     </div>
     <div class="tablebox">
@@ -831,6 +864,90 @@ function renderGb(R, L){
   </details>`;
 }
 document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest("#gbPrint"); if(!b) return; document.body.classList.add("pgb"); setTimeout(()=>{ window.print(); document.body.classList.remove("pgb"); },50); });
+/* ---------- v26.44：異常処置指示書（A4縦1枚）----------
+   いまの照合結果から、残り（未出荷・途中）・過剰・二重読みのある品番を便ごとに選び、
+   オーダーNo・納入番号・協豊背番号・抜けた枝番を1枚にまとめて印刷する（止める→呼ぶ→待つ。見える化） */
+function insProb(g){ return g.remain>0 || g.over>0 || (LAST && (LAST.dupsRe||[]).some(d=>d.pn===(g.rows[0]&&g.rows[0].pn) && g.rows.some(r=>!d.doc||!r.doc||r.doc===d.doc||r.doc.startsWith(d.doc)||d.doc.startsWith(r.doc)))); }
+function insBinsOf(R){
+  const m=new Map();
+  for(const g of R.list){ if(UI.maker!=="all" && g.maker!==UI.maker) continue; if(!insProb(g)) continue;
+    const k=`${g.maker}|${g.date}|${g.bin}`; const o=m.get(k)||{k,maker:g.maker,date:g.date,bin:g.bin,binLabel:g.binLabel,n:0,rem:0}; o.n++; o.rem+=g.remain; m.set(k,o); }
+  return [...m.values()].sort((a,b)=>(a.date||"").localeCompare(b.date||"")||(+a.bin||0)-(+b.bin||0)||a.maker.localeCompare(b.maker));
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest&&e.target.closest("#insBtn"); if(!b) return;
+  const R=LAST; if(!R||!S.plans.length){ alert("受注データを読み込んでから押してください。"); return; }
+  const bins=insBinsOf(R); if(!bins.length){ alert("残り・過剰・二重読みのある便はありません。"); return; }
+  const today=ymdOf(new Date());
+  document.getElementById("insBins").innerHTML=bins.map(o=>{ const on = UI.bin!=="all" ? o.binLabel===UI.bin : (o.date||"")<=today;
+    return `<label><input type="checkbox" value="${esc(o.k)}"${on?" checked":""}>${esc(fmtDateW(o.date))}${o.bin?` ${esc(o.bin)}便`:""}　${esc(o.maker)}　<span class="mono">${o.n}品番・残り${o.rem}枚</span></label>`; }).join("");
+  const d=document.getElementById("insDlg"); if(d.showModal) d.showModal(); else d.setAttribute("open","");
+});
+document.addEventListener("click",e=>{
+  const b=e.target.closest&&e.target.closest("#insGo"); if(!b) return;
+  const keys=new Set([...document.querySelectorAll("#insBins input:checked")].map(x=>x.value));
+  if(!keys.size){ alert("便を1つ以上選んでください。"); return; }
+  const d=document.getElementById("insDlg"); if(d.close) d.close(); else d.removeAttribute("open");
+  const el=document.getElementById("insSheet"); el.innerHTML=insHtml(LAST,keys); el.style.zoom=""; el.style.width=""; el.hidden=false;
+  // A4縦1枚に入るように縮める（印刷できる高さ 約279mm＝1054px。小さすぎると読めないので0.55まで）
+  // 縮めた分だけ幅を広げて、用紙の幅いっぱいに使う（広げると高さが減るので3回くり返す）
+  el.style.width=""; let z=1; for(let i=0;i<3;i++){ const h=el.scrollHeight*z; if(h<=1040 && i===0) break; z=Math.max(.55,Math.min(1,z*1040/h)); el.style.zoom=String(z); el.style.width=(190/z).toFixed(1)+"mm"; }
+  document.body.classList.add("pins");
+  setTimeout(()=>{ window.print(); document.body.classList.remove("pins"); el.hidden=true; },80);
+});
+function insHtml(R,keys){
+  const now=new Date(), pad=n=>String(n).padStart(2,"0");
+  const stamp=`${now.getFullYear()}/${pad(now.getMonth()+1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const gs=R.list.filter(g=>keys.has(`${g.maker}|${g.date}|${g.bin}`) && insProb(g))
+    .sort((a,b)=>({none:0,part:1,over:2,done:3}[a.status]-{none:0,part:1,over:2,done:3}[b.status])||(a.date||"").localeCompare(b.date||"")||(+a.bin||0)-(+b.bin||0));
+  const binName=g=>`${fmtDate(g.date)}${g.bin?` ${g.bin}便`:""}`;
+  const binsTxt=[...new Set(gs.map(binName))].join("・");
+  const ky=g=>isEk(g.maker)?(kyohoOf(g.rows[0]&&g.rows[0].pn)||""):"";
+  const tot=gs.reduce((a,g)=>a+g.remain,0);
+  const docsAll=[...new Set(gs.filter(g=>g.remain>0).flatMap(g=>gbKeys(g,R).filter(o=>o.remain>0).map(o=>o.doc).filter(Boolean)))];
+  let rows="", recs="";
+  for(const g of gs){
+    const ks=gbKeys(g,R).filter(o=>o.prob);
+    const lab = g.status==="none"?"未出荷": g.remain>0?(g.remain===1?"1枚不足":"不足"): g.over>0?"過剰":"二重読み";
+    const cls = g.status==="none"?"none": g.remain>0?"part":"over";
+    const orders=[...new Set(ks.map(o=>o.orderNo).filter(Boolean))], docs=[...new Set(ks.map(o=>o.doc).filter(Boolean))];
+    const uke=[...new Set(g.rows.map(r=>r.uke).filter(Boolean))];
+    const miss=ks.filter(o=>o.std&&o.remain&&o.miss.length&&o.got>0).map(o=>`${docs.length>1?esc(o.doc)+"：":""}枝番 ${esc(rngs(o.miss))}`);
+    const dupE=ks.flatMap(o=>o.dups.map(x=>x.eda)), dupN=[...new Set(dupE.filter(x=>x!=null))].sort((a,b)=>a-b);
+    const dup=dupE.length?[`二重読み ${dupE.length}回${dupN.length?`（枝番 ${esc(rngs(dupN))}）`:""}`]:[];
+    const note=[...miss, ...dup, ...(g.over?[`過剰${g.over}枚`]:[]), ...(cmtOf(g.key)?[`コメント：${esc(cmtOf(g.key))}`]:[])].join("<br>");
+    const k=ky(g);
+    rows+=`<tr class="${cls}"><td class="c"><span class="tag ${cls}">${lab}</span></td>
+      <td class="c"><span class="big">${esc(k||"－")}</span><br><small>（${esc([...g.sebango].join(" / "))}）</small></td>
+      <td class="mono"><b>${esc(g.part)}</b></td>
+      <td>${esc([...new Set(g.rows.map(r=>r.dest))].join("、"))}${uke.length?`（受入${esc(uke.join("・"))}）`:""}<br><small>${esc(binName(g))}</small></td>
+      <td class="c mono">${orders.map(esc).join("<br>")||"－"}</td>
+      <td class="c big">${docs.map(esc).join("<br>")||"－"}</td>
+      <td class="c big">${Math.min(g.done,g.plan)}／${g.plan}</td>
+      <td><small class="miss">${note}</small></td></tr>`;
+    recs+=`<tr class="rec"><td>${esc(docs.join("・")||g.part)}　${esc(k||[...g.sebango].join("/"))}（${g.remain?`残り${g.remain}枚`:lab}）</td><td></td><td></td><td></td><td></td></tr>`;
+  }
+  const docTxt=docsAll.slice(0,6).join("・")+(docsAll.length>6?" ほか":"");
+  return `<div class="ih"><h1>異常処置指示書　出荷漏れ（${esc(binsTxt)}）</h1><div class="im">発行：${esc(stamp)}<br>出荷漏れ照合 v26.44</div></div>
+  <div class="lead">${esc(binsTxt)} で、<b>${gs.length}品番</b>・<b>残り${tot}枚</b>${docTxt?`（納入番号 <b class="mono">${esc(docTxt)}</b>）`:""} が、まだ読まれていません（または過剰・二重読み）。<br><b>止める → 呼ぶ → 現物を確かめる。</b>読まずに出荷しないこと。</div>
+  <h2>① 処置するもの</h2>
+  <table><colgroup><col style="width:9%"><col style="width:11%"><col style="width:15%"><col style="width:19%"><col style="width:13%"><col style="width:10%"><col style="width:9%"><col style="width:14%"></colgroup><thead><tr><th>状態</th><th>協豊背番<br>（背番号）</th><th>品番</th><th>納入先・受入／便</th><th>オーダーNo.</th><th>納入番号</th><th>枚数<br>済／予定</th><th>抜けた枝番・メモ</th></tr></thead><tbody>${rows}</tbody></table>
+  <h2>② 処置の手順</h2>
+  <ol>
+   <li>☐ <b>止める・呼ぶ</b>：その便の積み込みを止め、班長に知らせる。</li>
+   <li>☐ <b>現物を探す</b>：上の納入番号・協豊背番のかんばんと部品を、置き場・台車・前後の便のパレット・トラックの中で探す。</li>
+   <li>☐ <b>見つかったとき</b>：誤品照合タブレットで全部読む → 照合PCで「今すぐ照合」→「完了」になったのを確かめてから出荷。</li>
+   <li>☐ <b>過剰・二重読み</b>：同じかんばんを2回読んでいないか、ほかの便のかんばんが混ざっていないかを確かめる。</li>
+   <li>☐ <b>見つからない・読まずに出荷していたとき</b>：班長が客先への連絡を決め、照合画面の行のコメント欄に「未納」などを入れて記録する。</li>
+  </ol>
+  <h2>③ Language / Bahasa / Wika（要点）</h2>
+  <p class="ml">EN: These kanban (see No. above) have NOT been scanned. Stop loading, call the leader, find the kanban and parts, scan all, then press "今すぐ照合".</p>
+  <p class="ml">ID: Kanban di atas BELUM di-scan. Hentikan muat, panggil leader, cari kanban dan barangnya, scan semua, lalu tekan "今すぐ照合".</p>
+  <p class="ml">TL: Ang mga kanban sa itaas ay HINDI pa na-scan. Itigil ang pagkarga, tawagin ang leader, hanapin ang kanban at piyesa, i-scan lahat, saka pindutin ang "今すぐ照合".</p>
+  <h2>④ 処置の記録</h2>
+  <table><thead><tr><th>対象</th><th>結果（見つかった場所・枚数・連絡先など）</th><th style="width:12%">時刻</th><th style="width:12%">担当</th><th style="width:12%">班長確認</th></tr></thead><tbody>${recs}</tbody></table>
+  <p class="foot">データ：${esc(stamp)} の照合画面の結果（受注データ ${S.plans.length}件・照合データ ${S.files.length}件）。各タブレットのCSVより後の読み取りは、リアルタイム（Firebase）を受け取っている分だけ入っています。必ず照合画面と現物で確かめてください。</p>`;
+}
 /* ---------- 現物確認（途中・重複のとき、どの端末で、枝番のどこが抜けているか） ----------
    かんばん1枚ごとの枝番（納番ごとに1から）を、受注のかんばん枚数と突き合わせる */
 function rngs(a){ const o=[]; let s0=null,p0=null; for(const n of a){ if(s0===null){ s0=p0=n; } else if(n===p0+1){ p0=n; } else { o.push(s0===p0?`${s0}`:`${s0}〜${p0}`); s0=p0=n; } } if(s0!==null) o.push(s0===p0?`${s0}`:`${s0}〜${p0}`); return o.join("、"); }
