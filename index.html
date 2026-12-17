@@ -238,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.44 自動照合 <span style="white-space:nowrap">版 2026-12-17</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.45 自動照合 <span style="white-space:nowrap">版 2026-12-17</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -333,6 +333,11 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
       <span class="meta" style="margin:0">分続いたら知らせる</span>
       <label class="meta" style="margin:0;display:flex;gap:4px;align-items:center"><input id="andonSnd" type="checkbox"> 音と声で知らせる（「確認した」まで30秒ごと）</label>
       <button class="btn ghost sm" id="andonTest" type="button">音を試す</button>
+    </div>
+    <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
+      <span class="meta" style="margin:0">🔍 AI業務課ポータルのURL（「なぜ？」ボタンの行き先。この端末だけに保存）</span>
+      <input id="aiPortalUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;min-width:320px;flex:1">
+      <button class="btn ghost sm" id="aiPortalSave" type="button">保存</button>
     </div>
     <p class="msg err" id="andonMute" hidden style="word-break:auto-phrase">🔇 このままでは音が出ません。画面のどこかを1回クリックしてください（ブラウザーは、開いたあと1回さわるまで音を出せません）。</p>
   </section>
@@ -773,6 +778,27 @@ function compute(){
 /* ---------- 描画 ---------- */
 const STATUS = { none:["未出荷","none"], part:["途中","part"], done:["完了","done"], over:["過剰","over"] };
 let LAST=null;
+/* ---------- v26.45：AI業務課「🔍なぜ？」ボタン ----------
+   残り・過剰がある行に、AI業務課ポータルの「その案件」を開くボタンを出す（🔍 AIなぜなぜbot の調査結果・記録）。
+   ポータルのURLは Public のリポジトリに書かず、この端末の localStorage（shukka-auto-aiportal）にだけ保存する。 */
+const AIP_KEY='shukka-auto-aiportal';
+function aiPortal(){ try{ const u=localStorage.getItem(AIP_KEY)||''; return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)?u:''; }catch(e){ return ''; } }
+function nazeBtn(g){
+  const u=aiPortal(); if(!u || g.status==='done') return '';
+  const r=(g.rows||[]).find(x=>x.cards>x.got) || (g.rows||[])[0] || {};
+  const q=new URLSearchParams({ sb:[...g.sebango][0]||'', doc:r.doc||'', p:g.part||'' });
+  return `<br><a class="btn sm ghost naze" href="${esc(u+'?'+q.toString())}" target="_blank" rel="noopener" title="なぜ？ ／ Kenapa? ／ Bakit? ／ Why?" style="margin-top:4px;min-height:40px">🔍なぜ？</a>`;
+}
+// ボタンを押したときは、行の開け閉めをしない（ポータルだけ開く）
+document.addEventListener('click', e=>{ if(e.target.closest && e.target.closest('a.naze')) e.stopPropagation(); }, true);
+(function(){ const i=document.getElementById('aiPortalUrl'), b=document.getElementById('aiPortalSave'); if(!i||!b) return;
+  try{ i.value=localStorage.getItem(AIP_KEY)||''; }catch(e){}
+  b.addEventListener('click', ()=>{ const v=i.value.trim();
+    if(v && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(v)){ alert('ポータルのURLは https://script.google.com/macros/s/…/exec の形で入れてください'); return; }
+    try{ v?localStorage.setItem(AIP_KEY,v):localStorage.removeItem(AIP_KEY); }catch(e){}
+    b.textContent=v?'保存しました':'消しました'; setTimeout(()=>b.textContent='保存',1500); if(typeof render==='function') render(); });
+})();
+
 function render(){
   const R = LAST = compute();
   document.getElementById("sampleBanner").hidden = !S.sample;
@@ -834,7 +860,7 @@ function render(){
     if(sec!==cur){ cur=sec; const inSec=view.filter(x=>`${x.maker}|${x.binLabel}`===cur);
       html+=`<tr class="bin"><td colspan="10">${esc(g.maker)}　${esc(fmtDateW(g.date))}${g.bin?` 便${esc(g.bin)}`:""}　<span class="mono">残り ${inSec.reduce((a,x)=>a+x.remain,0)}枚 ／ ${inSec.length}品番</span></td></tr>`; }
     const [lab,cls]=STATUS[g.status]; const pct=Math.min(100, g.plan? g.done/g.plan*100 : 0); const open=UI.open.has(g.key);
-    html+=`<tr class="grp" tabindex="0" data-k="${esc(g.key)}" aria-expanded="${open}"><td><span class="pill ${cls}">${lab}</span></td><td class="mono">${esc([...g.sebango].join(" / "))}${(()=>{ if(!isEk(g.maker)) return ""; const k=kyohoOf(g.rows[0]&&g.rows[0].pn); return k ? `<br><small class="ky">協豊 ${esc(k)}</small>` : `<br><small class="ky none">協豊 －</small>`; })()}</td><td class="mono">${esc(g.part)}</td><td>${esc([...g.dest].join("、"))}${orderLines(g)}</td>
+    html+=`<tr class="grp" tabindex="0" data-k="${esc(g.key)}" aria-expanded="${open}"><td><span class="pill ${cls}">${lab}</span>${nazeBtn(g)}</td><td class="mono">${esc([...g.sebango].join(" / "))}${(()=>{ if(!isEk(g.maker)) return ""; const k=kyohoOf(g.rows[0]&&g.rows[0].pn); return k ? `<br><small class="ky">協豊 ${esc(k)}</small>` : `<br><small class="ky none">協豊 －</small>`; })()}</td><td class="mono">${esc(g.part)}</td><td>${esc([...g.dest].join("、"))}${orderLines(g)}</td>
       <td class="n">${g.plan}</td><td class="n">${g.done}</td><td class="n ${g.remain?"remain":"zero"}">${g.remain}</td>
       <td><div class="bar ${cls}"><i style="width:${pct.toFixed(0)}%"></i></div></td><td class="mono">${esc(g.last ? g.last.slice(5,16) : "—")}</td><td class="cm"><div class="cmbox"><input class="cmt" type="text" maxlength="60" data-ck="${esc(g.key)}" value="${esc(cmtOf(g.key))}" placeholder="未納・夕方作業など" aria-label="コメント（${esc(g.part)}）"><select class="cmsel" data-ck="${esc(g.key)}" aria-label="コメントを選ぶ（${esc(g.part)}）">${CMT_OPTS}</select></div></td></tr>`;
     if(open){ const gb = g.status==="none" ? "" : gbHtml(g,R);
