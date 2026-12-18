@@ -238,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.45 自動照合 <span style="white-space:nowrap">版 2026-12-17</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.46 自動照合 <span style="white-space:nowrap">版 2026-12-18</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -373,6 +373,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
     </div>
   </section>
   <p class="msg" id="msg" hidden></p>
+  <p class="msg err" id="cmkWarn" hidden></p>
 
   <section class="verdict" id="verdict"></section>
   <section class="stats" id="stats"></section>
@@ -566,6 +567,15 @@ const edaOf = qr => { const m=/2P\w*?K(\d+)Z/.exec(qr||""); return m ? +m[1] : n
 const TYPE_LABEL = { EKAN_MAE:"e-かんばん", EDI_FTS:"FTS", EDI_KYOHO:"協豊", EDI:"EDI", QR:"かんばんQR", GOHIN:"誤品照合" };
 const tyLabel = t => TYPE_LABEL[t] || t || "不明";
 // 「JT…」「JY…」形式のQR全文から 品番・背番号・納入番号・日付・便 を取り出す
+// v26.46：キーボードの配列が Colemak になっている端末（12/17 応援者用）は、スキャナーの英字が入れ替わって届く
+// （JT…→NG…、E3890→F3890、P5110→:5110、背番号 LT08→IG08。数字はそのまま）。
+// 前は読めず、品番だけで別のオーダーの枠（H9380 など）に入っていた。Colemak→ふつうの配列に戻して読む
+const CMK_FROM="fpgjluy;rstdneiokFPGJLUY:RSTDNEIOK", CMK_TO="ertyuiopsdfgjkl;nERTYUIOPSDFGJKL:N";
+const unColemak = qr => String(qr||"").replace(/[A-Za-z;:]/g, c=>{ const i=CMK_FROM.indexOf(c); return i<0?c:CMK_TO[i]; });
+// 先頭が J でなく、戻すと e-かんばん（J?…）の形になるQRだけ戻す（ふつうに読めたQRには何もしない）
+const fixQR = qr => { qr=String(qr||""); if(/^J[A-Z]/.test(qr) || !/^[A-Z]{2}\w{16}\d{10}\s/.test(qr)) return qr; const u=unColemak(qr); return /^J[A-Z]\w{16}\d{10}\s+\S{5}/.test(u) ? u : qr; };
+// 品番のあとの4けたが枝番（誤品照合の「枝番」列と同じ値）。読めなかったQRは誤品照合が枝番列を空で送るので、ここから取る
+const jtEda = qr => { const m=/^J[A-Z]\w{16}\d{10}\s+\S{5}.{4}.{12}(\d{4})/.exec(qr||""); return m ? +m[1] : null; };
 function parseJT(qr, rec){
   const m=/^J[A-Z].{16}(\d{8})(\d{2})\s+(\S{5})(.{4})(.{12})/.exec(qr);
   if(!m) return false;
@@ -594,15 +604,15 @@ function parseScanFile(text){
     const cT=ix("日時"), cP=ix("客先品番"), cR=ix("結果"), cQ=ix("客先QR全文"), cN=ix("端末番号"), cS=ix("通し番号"), cE=ix("枝番");
     for(const f of rows.slice(1)){
       if(f.length<=Math.max(cT,cP,cR,cQ)){ if(f.some(x=>x)) bad.push(f.join(",")); continue; }
-      const qr=(f[cQ]||"").trim(), res=(f[cR]||"").trim(), ok=/^OK$/i.test(res);
-      const rec={ ty:"GOHIN", k:qr, r:ok?"OK":"NG", t:(f[cT]||"").trim(), date:"", bin:"", doc:"", sebango:"", part:(f[cP]||"").trim() };
+      const qr0=(f[cQ]||"").trim(), qr=fixQR(qr0), res=(f[cR]||"").trim(), ok=/^OK$/i.test(res);
+      const rec={ ty:"GOHIN", k:qr, cmk:qr!==qr0?1:0, r:ok?"OK":"NG", t:(f[cT]||"").trim(), date:"", bin:"", doc:"", sebango:"", part:(f[cP]||"").trim() };
       const m=QR_TOYOTA.exec(qr);
       if(m) Object.assign(rec,{ date:m[1], bin:String(parseInt(m[2],10)), doc:m[3], sebango:m[4], part:m[5] });
       else if(!parseJT(qr, rec)) parseTrunc(qr, rec);
       if(!ok) rec.reason="誤品照合："+res.replace(/^NG[：:]?/,"");
       if(!rec.k) rec.k=`GOHIN|${f[cN]||""}|${rec.t}|${rec.part}`;
       if(cS>=0 && /^\d+$/.test((f[cS]||"").trim())){ rec.seq=+f[cS]; rec.term=(f[cN]||"").trim(); }
-      { const ev=cE>=0?(f[cE]||"").trim():""; rec.eda=/^\d+$/.test(ev) ? +ev : edaOf(qr); rec.tn=cN>=0?(f[cN]||"").trim():""; }
+      { const ev=cE>=0?(f[cE]||"").trim():""; rec.eda=/^\d+$/.test(ev) ? +ev : (edaOf(qr) ?? jtEda(qr)); rec.tn=cN>=0?(f[cN]||"").trim():""; }
       types.GOHIN=(types.GOHIN||0)+1; recs.push(rec);
     }
     return {recs,bad,types};
@@ -693,10 +703,12 @@ function compute(){
     if(rec0.eda==null){   // 前のバージョンで読み込み済みの記録も、保存してあるQR全文・キーから枝番を読み直す
       let e=null;
       if(rec0.ty==="HT"){ const x=parseInt(String(rec0.k||"").split("|")[5],10); if(!isNaN(x)) e=x; }
-      else if(typeof rec0.k==="string") e=edaOf(rec0.k);
+      else if(typeof rec0.k==="string") e=edaOf(rec0.k) ?? jtEda(rec0.k);
       if(e!=null) rec0=Object.assign({},rec0,{eda:e});
     }
     let rec=rec0;
+    // 前の版で読み込んだ記録（保存してある・リアルタイムの一覧）も、Colemak で入れ替わったQRを戻して読み直す
+    if(rec.ty!=="HT" && typeof rec.k==="string"){ const fk=fixQR(rec.k); if(fk!==rec.k){ const c=Object.assign({},rec,{k:fk, qdoc:undefined}); if(parseJT(fk,c)){ if(c.eda==null) c.eda=jtEda(fk); rec=c; } } }
     if(!rec.doc && !rec.qdoc && rec.ty!=="HT" && typeof rec.k==="string" && !/^J[A-Z]/.test(rec.k)){ const c=Object.assign({},rec); if(parseTrunc(c.k,c)) rec=c; }
     if(!rec.doc && rec.qdoc){ const dr=findDoc(rec.qdoc), p0=resolve(norm(rec.part||""));
       if(dr && p0 && dr.some(r=>r.pn===p0)) return Object.assign({}, rec, {doc:rec.qdoc, date:"", bin:""}); }
@@ -802,6 +814,12 @@ document.addEventListener('click', e=>{ if(e.target.closest && e.target.closest(
 function render(){
   const R = LAST = compute();
   document.getElementById("sampleBanner").hidden = !S.sample;
+  { // v26.46：キーボードの配列が Colemak になっている端末のポカヨケ（今日の読み取りに、英字が入れ替わったQRがあれば出す）
+    const d=new Date(), td=`${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")}`;
+    const m=new Map(); for(const r of S.records){ if(r.cmk && String(r.t||"").startsWith(td)){ const tn=r.tn||r.term||"不明"; m.set(tn,(m.get(tn)||0)+1); } }
+    const w=document.getElementById("cmkWarn"); w.hidden=!m.size;
+    if(m.size) w.innerHTML=`⚠ <b>${esc([...m].map(([tn,n])=>`${tn}（${n}件）`).join("、"))}</b> の読み取りが文字化けしています（JT…→NG…、E3890→F3890 など）。タブレットのキーボードの配列が「Colemak」になっています。照合はこちらで直して数えていますが、誤品照合の判定がずれるので、タブレットの 設定 → システム → 言語と入力 → 物理キーボード で配列を「英語（米国）」か「日本語」に戻してください。`;
+  }
 
   document.getElementById("rangeAll").hidden = R.isAll || !S.plans.length;
 
@@ -2131,15 +2149,15 @@ async function fbTokP(){
 // Firestore の1件を、誤品照合CSVの1行と同じ形の照合データにする（parseScanFile の誤品照合と同じ読み方）
 function fbRec(fl){
   const v=k=>{ const x=fl[k]; if(!x) return ''; return String(x.stringValue ?? x.integerValue ?? x.booleanValue ?? x.timestampValue ?? ''); };
-  const qr=v('raw').trim(), res=v('r').trim(), ok=/^OK$/i.test(res), dev=v('dev').trim();
-  const rec={ ty:'GOHIN', k:qr, r:ok?'OK':'NG', t:v('t').trim(), date:'', bin:'', doc:'', sebango:'', part:v('hin').trim() };
+  const qr0=v('raw').trim(), qr=fixQR(qr0), res=v('r').trim(), ok=/^OK$/i.test(res), dev=v('dev').trim();
+  const rec={ ty:'GOHIN', k:qr, cmk:qr!==qr0?1:0, r:ok?'OK':'NG', t:v('t').trim(), date:'', bin:'', doc:'', sebango:'', part:v('hin').trim() };
   const m=QR_TOYOTA.exec(qr);
   if(m) Object.assign(rec,{ date:m[1], bin:String(parseInt(m[2],10)), doc:m[3], sebango:m[4], part:m[5] });
   else if(!parseJT(qr, rec)) parseTrunc(qr, rec);
   if(!ok) rec.reason='誤品照合：'+(v('note')||res).replace(/^NG[：:]?/,'');
   if(!rec.k) rec.k=`GOHIN|${dev}|${rec.t}|${rec.part}`;
   if(/^\d+$/.test(v('no'))){ rec.seq=+v('no'); rec.term=dev; }
-  const ev=v('eda'); rec.eda=/^\d+$/.test(ev)?+ev:edaOf(qr); rec.tn=dev;
+  const ev=v('eda'); rec.eda=/^\d+$/.test(ev)?+ev:(edaOf(qr) ?? jtEda(qr)); rec.tn=dev;
   return rec;
 }
 // 受け取った読み取りを照合データに加える。端末ごとに「端末名_誤品照合_リアルタイム」というファイル扱いにする（端末の最終読取・通し番号の抜けの確認にもそのまま使える）
