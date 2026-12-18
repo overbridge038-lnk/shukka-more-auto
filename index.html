@@ -238,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.47 自動照合 <span style="white-space:nowrap">版 2026-12-18</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.48 自動照合 <span style="white-space:nowrap">版 2026-12-18</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -573,7 +573,9 @@ const tyLabel = t => TYPE_LABEL[t] || t || "不明";
 const CMK_FROM="fpgjluy;rstdneiokFPGJLUY:RSTDNEIOK", CMK_TO="ertyuiopsdfgjkl;nERTYUIOPSDFGJKL:N";
 const unColemak = qr => String(qr||"").replace(/[A-Za-z;:]/g, c=>{ const i=CMK_FROM.indexOf(c); return i<0?c:CMK_TO[i]; });
 // 先頭が J でなく、戻すと e-かんばん（J?…）の形になるQRだけ戻す（ふつうに読めたQRには何もしない）
-const fixQR = qr => { qr=String(qr||""); if(/^J[A-Z]/.test(qr) || !/^[A-Z]{2}\w{16}\d{10}\s/.test(qr)) return qr; const u=unColemak(qr); return /^J[A-Z]\w{16}\d{10}\s+\S{5}/.test(u) ? u : qr; };
+// v26.48：協豊などトヨタ形式のQR（[)>06…16D…9D…10K…）の文字化けも見つける（16D→16S、P A0ED P→:A0FS: など。12/16 17:23〜12/17 12:55 の応援者用）
+const fixQR = qr => { qr=String(qr||""); const okQR=x=>/^J[A-Z]\w{16}\d{10}\s+\S{5}/.test(x) || QR_TOYOTA.test(x);
+  if(okQR(qr) || !/[A-Za-z]/.test(qr)) return qr; const u=unColemak(qr); return u!==qr && okQR(u) ? u : qr; };
 // 今日の読み取りのうち、文字化けしていたもの（端末ごと）。あんどんと画面上の知らせに使う
 function cmkToday(){ const d=new Date(), p=n=>String(n).padStart(2,"0"), td=`${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())}`, m=new Map();
   for(const r of S.records){ if(r.ty!=="GOHIN" || !String(r.t||"").startsWith(td)) continue; if(!(r.cmk || (typeof r.k==="string" && fixQR(r.k)!==r.k))) continue;
