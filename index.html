@@ -238,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.48 自動照合 <span style="white-space:nowrap">版 2026-12-18</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.50 自動照合 <span style="white-space:nowrap">版 2026-12-18d</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -337,7 +337,11 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
     <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
       <span class="meta" style="margin:0">🔍 AI業務課ポータルのURL（「なぜ？」ボタンの行き先。この端末だけに保存）</span>
       <input id="aiPortalUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;min-width:320px;flex:1">
+      <span class="meta" style="margin:0">合言葉</span>
+      <input id="aiPortalPass" type="password" autocomplete="off" style="min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:8px;width:140px">
       <button class="btn ghost sm" id="aiPortalSave" type="button">保存</button>
+      <label class="meta" style="margin:0;display:flex;gap:4px;align-items:center"><input id="aiAlertOn" type="checkbox"> AI業務課の「高」・積み込み時間・在庫不足も、あんどんで鳴らす（現場PCだけ）</label>
+      <span class="meta" id="aiAlertMsg" style="margin:0"></span>
     </div>
     <p class="msg err" id="andonMute" hidden style="word-break:auto-phrase">🔇 このままでは音が出ません。画面のどこかを1回クリックしてください（ブラウザーは、開いたあと1回さわるまで音を出せません）。</p>
   </section>
@@ -803,6 +807,24 @@ let LAST=null;
    残り・過剰がある行に、AI業務課ポータルの「その案件」を開くボタンを出す（🔍 AIなぜなぜbot の調査結果・記録）。
    ポータルのURLは Public のリポジトリに書かず、この端末の localStorage（shukka-auto-aiportal）にだけ保存する。 */
 const AIP_KEY='shukka-auto-aiportal';
+/* v26.48：AI業務課の知らせ（「高」の案件・締切を過ぎた残り・締切まで60分以内の残り＝「積み込み時間が近づいています」）を、この画面の音のあんどんで鳴らす（ユーザー決定：現場PCだけ）。
+   ポータルを開いていなくても鳴るように、1分ごとに Apps Script（doPost・app:"alerts"・合言葉つき）から受け取る。
+   合言葉は Public に書かず、この端末の localStorage（shukka-auto-aipass）だけ。在庫カウントの案件は鳴らさない。 */
+const AIA_PASS='shukka-auto-aipass', AIA_ON='shukka-auto-aialert';
+let AI_ALERTS=[];
+function aiAlertPoll(){
+  const msg=document.getElementById('aiAlertMsg'); let on=false, pass='';
+  try{ on=localStorage.getItem(AIA_ON)==='1'; pass=localStorage.getItem(AIA_PASS)||''; }catch(e){}
+  const u=aiPortal();
+  if(!on){ AI_ALERTS=[]; if(msg) msg.textContent=''; if(typeof andonCheck==='function') andonCheck(); return; }
+  if(!u||!pass){ AI_ALERTS=[]; if(msg) msg.textContent='（URLと合言葉を入れて「保存」してください）'; return; }
+  fetch(u,{method:'POST',body:JSON.stringify({app:'alerts',pass})}).then(r=>r.json()).then(j=>{
+    if(!j||!j.ok) throw new Error(j&&j.err||'返事がちがいます');
+    AI_ALERTS=j.items||[]; if(msg) msg.textContent=`✓ AI業務課とつながっています（${new Date().toTimeString().slice(0,5)}・知らせ ${AI_ALERTS.length}件）`;
+    if(typeof andonCheck==='function') andonCheck();
+  }).catch(e=>{ if(msg) msg.textContent='✕ AI業務課から受け取れません：'+e.message; });
+}
+setInterval(aiAlertPoll, 60e3); setTimeout(aiAlertPoll, 3e3);
 function aiPortal(){ try{ const u=localStorage.getItem(AIP_KEY)||''; return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)?u:''; }catch(e){ return ''; } }
 function nazeBtn(g){
   const u=aiPortal(); if(!u || g.status==='done') return '';
@@ -812,9 +834,10 @@ function nazeBtn(g){
 }
 // ボタンを押したときは、行の開け閉めをしない（ポータルだけ開く）
 document.addEventListener('click', e=>{ if(e.target.closest && e.target.closest('a.naze')) e.stopPropagation(); }, true);
-(function(){ const i=document.getElementById('aiPortalUrl'), b=document.getElementById('aiPortalSave'); if(!i||!b) return;
-  try{ i.value=localStorage.getItem(AIP_KEY)||''; }catch(e){}
-  b.addEventListener('click', ()=>{ const v=i.value.trim();
+(function(){ const i=document.getElementById('aiPortalUrl'), b=document.getElementById('aiPortalSave'), pw=document.getElementById('aiPortalPass'), on=document.getElementById('aiAlertOn'); if(!i||!b) return;
+  try{ i.value=localStorage.getItem(AIP_KEY)||''; pw.value=localStorage.getItem(AIA_PASS)||''; on.checked=localStorage.getItem(AIA_ON)==='1'; }catch(e){}
+  on.addEventListener('change', ()=>{ try{ on.checked?localStorage.setItem(AIA_ON,'1'):localStorage.removeItem(AIA_ON); }catch(e){} aiAlertPoll(); });
+  b.addEventListener('click', ()=>{ const v=i.value.trim(); try{ const p=pw.value.trim(); p?localStorage.setItem(AIA_PASS,p):localStorage.removeItem(AIA_PASS); }catch(e){}
     if(v && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(v)){ alert('ポータルのURLは https://script.google.com/macros/s/…/exec の形で入れてください'); return; }
     try{ v?localStorage.setItem(AIP_KEY,v):localStorage.removeItem(AIP_KEY); }catch(e){}
     b.textContent=v?'保存しました':'消しました'; setTimeout(()=>b.textContent='保存',1500); if(typeof render==='function') render(); });
@@ -2253,6 +2276,7 @@ const anToday=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return `
 function anItems(R){
   const out=[], today=anToday();
   // v26.47：文字化け（スキャナーの入力が変わった）はすぐ赤。新しく文字化けを読むと、確認したあとでもまた鳴る
+  for(const a of AI_ALERTS) out.push({kind:'ai', k:`ai|${a.id}|${a.type}`, g:null, aiId:a.id, text:`AI業務課：${a.type==='過'?'締切を過ぎた残り':a.type==='近'?'積み込み時間が近づいている残り':a.type==='在'?'📦 在庫が不足しています':'「高」の案件'}　${a.title||''}`, sub:a.why||'', where:a.type==='在'?'📦 在庫監視ヨーコ（ポータルで原因・追加振出し・指示書）':'👑 AI最優先主任（ポータルで中身と記録）'});
   for(const [tn,o] of cmkToday()) out.push({kind:'cmk', k:`cmk|${tn}|${o.last}`, g:null, text:`文字化け：${tn} の読み取り ${o.n}件（${hm(o.first)}〜${hm(o.last)}）`, sub:'読み取りを止めて班長を呼ぶ。スキャナー・タブレットの入力を直してから読み直す（文字化けした分は数えていません）', where:'ハンディスキャナーの入力が変わっています（JT…→NG… など）'});
   for(const g of R.list){
     if(g.status==='none') continue;
@@ -2293,8 +2317,9 @@ function anSay(text){
 function anAlert(reds){
   if(!anSnd() || !reds.length) return;
   AN_BEEP_AT=Date.now(); anBeep();
-  const nd=reds.filter(x=>x.kind==='dup').length, nc=reds.filter(x=>x.kind==='cmk').length, ng=reds.length-nd-nc;
-  const t=[nc?'読み取りが文字化けしています。読み取りを止めてください':'', ng?'枝番の抜けがあります':'', nd?'枝番の重複があります':''].filter(Boolean).join('。');
+  const nd=reds.filter(x=>x.kind==='dup').length, nc=reds.filter(x=>x.kind==='cmk').length, na=reds.filter(x=>x.kind==='ai').length, ng=reds.length-nd-nc-na;
+  const nov=reds.filter(x=>x.kind==='ai'&&/\|過$/.test(x.k)).length, nnr=reds.filter(x=>x.kind==='ai'&&/\|近$/.test(x.k)).length, nzk=reds.filter(x=>x.kind==='ai'&&/\|在$/.test(x.k)).length;
+  const t=[nc?'読み取りが文字化けしています。読み取りを止めてください':'', ng?'枝番の抜けがあります':'', nd?'枝番の重複があります':'', nov?'締切を過ぎた残りがあります':'', nnr?'積み込み時間が近づいています':'', nzk?'在庫が不足しています':'', na-nov-nnr-nzk?'優先度、高の案件があります':''].filter(Boolean).join('。');
   setTimeout(()=>anSay(t+'。確認してください。'), 1100);
 }
 function anBeep(){
@@ -2310,14 +2335,14 @@ function andonCheck(R){
   for(const it of items){
     live.add(it.k); if(ack.has(it.k)) continue;
     if(!AN_SEEN.has(it.k)) AN_SEEN.set(it.k, now);
-    it.red = it.kind==='dup' || it.kind==='cmk' || now-AN_SEEN.get(it.k)>=wait;
+    it.red = it.kind==='dup' || it.kind==='cmk' || it.kind==='ai' || now-AN_SEEN.get(it.k)>=wait;
     if(it.red && !AN_RANG.has(it.k)){ AN_RANG.add(it.k); fresh=true; }
     show.push(it);
   }
   for(const k of [...AN_SEEN.keys()]) if(!live.has(k)){ AN_SEEN.delete(k); AN_RANG.delete(k); }   // 埋まった枝番は消す
   show.sort((a,b)=>(b.red-a.red)||(a.kind<b.kind?-1:1));
   el.hidden=!show.length;
-  el.innerHTML=show.map(it=>`<div class="an${it.red?'':' wait'}" role="alert"><span><b>${it.red?'⚠ ':'… 確認中 '}${esc(it.text)}</b><br>${esc(it.where)}<br>${esc(it.sub)}${it.red?'':`<br>（${Math.ceil((wait-(now-AN_SEEN.get(it.k)))/60e3)}分以内に埋まらなければ知らせます）`}</span><span style="display:flex;gap:6px">${it.g?`<button class="btn sm ghost" type="button" data-anopen="${esc(it.g.key)}">開く</button>`:''}${it.red?`<button class="btn sm" type="button" data-anack="${esc(it.k)}">確認した</button>`:''}</span></div>`).join('');
+  el.innerHTML=show.map(it=>`<div class="an${it.red?'':' wait'}" role="alert"><span><b>${it.red?'⚠ ':'… 確認中 '}${esc(it.text)}</b><br>${esc(it.where)}<br>${esc(it.sub)}${it.red?'':`<br>（${Math.ceil((wait-(now-AN_SEEN.get(it.k)))/60e3)}分以内に埋まらなければ知らせます）`}</span><span style="display:flex;gap:6px">${it.g?`<button class="btn sm ghost" type="button" data-anopen="${esc(it.g.key)}">開く</button>`:''}${it.aiId&&aiPortal()?`<a class="btn sm ghost" href="${esc(aiPortal()+'?id='+encodeURIComponent(it.aiId))}" target="_blank" rel="noopener">開く</a>`:''}${it.red?`<button class="btn sm" type="button" data-anack="${esc(it.k)}">確認した</button>`:''}</span></div>`).join('');
   const nRed=show.filter(x=>x.red).length;
   if(nRed) document.title=`【あんどん ${nRed}件】出荷漏れチェック`; else if(/あんどん/.test(document.title)) document.title='出荷漏れチェック';
   const reds=show.filter(x=>x.red);
