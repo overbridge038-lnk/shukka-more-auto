@@ -238,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.46 自動照合 <span style="white-space:nowrap">版 2026-12-18</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.47 自動照合 <span style="white-space:nowrap">版 2026-12-18</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -574,6 +574,11 @@ const CMK_FROM="fpgjluy;rstdneiokFPGJLUY:RSTDNEIOK", CMK_TO="ertyuiopsdfgjkl;nER
 const unColemak = qr => String(qr||"").replace(/[A-Za-z;:]/g, c=>{ const i=CMK_FROM.indexOf(c); return i<0?c:CMK_TO[i]; });
 // 先頭が J でなく、戻すと e-かんばん（J?…）の形になるQRだけ戻す（ふつうに読めたQRには何もしない）
 const fixQR = qr => { qr=String(qr||""); if(/^J[A-Z]/.test(qr) || !/^[A-Z]{2}\w{16}\d{10}\s/.test(qr)) return qr; const u=unColemak(qr); return /^J[A-Z]\w{16}\d{10}\s+\S{5}/.test(u) ? u : qr; };
+// 今日の読み取りのうち、文字化けしていたもの（端末ごと）。あんどんと画面上の知らせに使う
+function cmkToday(){ const d=new Date(), p=n=>String(n).padStart(2,"0"), td=`${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())}`, m=new Map();
+  for(const r of S.records){ if(r.ty!=="GOHIN" || !String(r.t||"").startsWith(td)) continue; if(!(r.cmk || (typeof r.k==="string" && fixQR(r.k)!==r.k))) continue;
+    const tn=r.tn||r.term||"不明"; const o=m.get(tn)||{n:0,first:r.t,last:r.t}; o.n++; if(r.t<o.first) o.first=r.t; if(r.t>o.last) o.last=r.t; m.set(tn,o); }
+  return m; }
 // 品番のあとの4けたが枝番（誤品照合の「枝番」列と同じ値）。読めなかったQRは誤品照合が枝番列を空で送るので、ここから取る
 const jtEda = qr => { const m=/^J[A-Z]\w{16}\d{10}\s+\S{5}.{4}.{12}(\d{4})/.exec(qr||""); return m ? +m[1] : null; };
 function parseJT(qr, rec){
@@ -610,6 +615,7 @@ function parseScanFile(text){
       if(m) Object.assign(rec,{ date:m[1], bin:String(parseInt(m[2],10)), doc:m[3], sebango:m[4], part:m[5] });
       else if(!parseJT(qr, rec)) parseTrunc(qr, rec);
       if(!ok) rec.reason="誤品照合："+res.replace(/^NG[：:]?/,"");
+      if(rec.cmk){ rec.r="NG"; rec.reason="文字化け（スキャナーの入力が変わっている）"; }   // v26.47：文字化けは異常。数えずに止める
       if(!rec.k) rec.k=`GOHIN|${f[cN]||""}|${rec.t}|${rec.part}`;
       if(cS>=0 && /^\d+$/.test((f[cS]||"").trim())){ rec.seq=+f[cS]; rec.term=(f[cN]||"").trim(); }
       { const ev=cE>=0?(f[cE]||"").trim():""; rec.eda=/^\d+$/.test(ev) ? +ev : (edaOf(qr) ?? jtEda(qr)); rec.tn=cN>=0?(f[cN]||"").trim():""; }
@@ -708,7 +714,8 @@ function compute(){
     }
     let rec=rec0;
     // 前の版で読み込んだ記録（保存してある・リアルタイムの一覧）も、Colemak で入れ替わったQRを戻して読み直す
-    if(rec.ty!=="HT" && typeof rec.k==="string"){ const fk=fixQR(rec.k); if(fk!==rec.k){ const c=Object.assign({},rec,{k:fk, qdoc:undefined}); if(parseJT(fk,c)){ if(c.eda==null) c.eda=jtEda(fk); rec=c; } } }
+    // 前の版で読み込んだ記録（保存してある・リアルタイムの一覧）の文字化けも、異常として数えない（v26.47）
+    if(rec.ty!=="HT" && typeof rec.k==="string"){ const fk=fixQR(rec.k); if(fk!==rec.k) rec=Object.assign({},rec,{k:fk, cmk:1, r:"NG", reason:"文字化け（スキャナーの入力が変わっている）"}); }
     if(!rec.doc && !rec.qdoc && rec.ty!=="HT" && typeof rec.k==="string" && !/^J[A-Z]/.test(rec.k)){ const c=Object.assign({},rec); if(parseTrunc(c.k,c)) rec=c; }
     if(!rec.doc && rec.qdoc){ const dr=findDoc(rec.qdoc), p0=resolve(norm(rec.part||""));
       if(dr && p0 && dr.some(r=>r.pn===p0)) return Object.assign({}, rec, {doc:rec.qdoc, date:"", bin:""}); }
@@ -814,12 +821,11 @@ document.addEventListener('click', e=>{ if(e.target.closest && e.target.closest(
 function render(){
   const R = LAST = compute();
   document.getElementById("sampleBanner").hidden = !S.sample;
-  { // v26.46：キーボードの配列が Colemak になっている端末のポカヨケ（今日の読み取りに、英字が入れ替わったQRがあれば出す）
-    const d=new Date(), td=`${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")}`;
-    const m=new Map(); for(const r of S.records){ if(r.cmk && String(r.t||"").startsWith(td)){ const tn=r.tn||r.term||"不明"; m.set(tn,(m.get(tn)||0)+1); } }
-    const w=document.getElementById("cmkWarn"); w.hidden=!m.size;
-    if(m.size) w.innerHTML=`⚠ <b>${esc([...m].map(([tn,n])=>`${tn}（${n}件）`).join("、"))}</b> の読み取りが文字化けしています（JT…→NG…、E3890→F3890 など）。タブレットのキーボードの配列が「Colemak」になっています。照合はこちらで直して数えていますが、誤品照合の判定がずれるので、タブレットの 設定 → システム → 言語と入力 → 物理キーボード で配列を「英語（米国）」か「日本語」に戻してください。`;
+  { // v26.47：文字化け（ハンディスキャナーの関係で入力が変わる）は異常。読み取りを止めて呼ぶ（あんどんでも赤で鳴らす）
+    const m=cmkToday(), w=document.getElementById("cmkWarn"); w.hidden=!m.size;
+    if(m.size) w.innerHTML=`⛔ <b>異常：${esc([...m].map(([tn,o])=>`${tn}（${o.n}件・${String(o.first).slice(11,16)}〜${String(o.last).slice(11,16)}）`).join("、"))} の読み取りが文字化けしています。</b>この端末での読み取りを止めて、班長を呼んでください。ハンディスキャナーの入力が変わっています（JT…→NG… など）。スキャナー・タブレットの入力を直してから、文字化けした分を読み直してください。文字化けした読み取りは照合に数えていません。`;
   }
+
 
   document.getElementById("rangeAll").hidden = R.isAll || !S.plans.length;
 
@@ -2155,6 +2161,7 @@ function fbRec(fl){
   if(m) Object.assign(rec,{ date:m[1], bin:String(parseInt(m[2],10)), doc:m[3], sebango:m[4], part:m[5] });
   else if(!parseJT(qr, rec)) parseTrunc(qr, rec);
   if(!ok) rec.reason='誤品照合：'+(v('note')||res).replace(/^NG[：:]?/,'');
+  if(rec.cmk){ rec.r='NG'; rec.reason='文字化け（スキャナーの入力が変わっている）'; }
   if(!rec.k) rec.k=`GOHIN|${dev}|${rec.t}|${rec.part}`;
   if(/^\d+$/.test(v('no'))){ rec.seq=+v('no'); rec.term=dev; }
   const ev=v('eda'); rec.eda=/^\d+$/.test(ev)?+ev:(edaOf(qr) ?? jtEda(qr)); rec.tn=dev;
@@ -2243,6 +2250,8 @@ function anAckAdd(k){ const o=anAck(); if(!o.k.includes(k)) o.k.push(k); try{ lo
 const anToday=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())}`; };
 function anItems(R){
   const out=[], today=anToday();
+  // v26.47：文字化け（スキャナーの入力が変わった）はすぐ赤。新しく文字化けを読むと、確認したあとでもまた鳴る
+  for(const [tn,o] of cmkToday()) out.push({kind:'cmk', k:`cmk|${tn}|${o.last}`, g:null, text:`文字化け：${tn} の読み取り ${o.n}件（${hm(o.first)}〜${hm(o.last)}）`, sub:'読み取りを止めて班長を呼ぶ。スキャナー・タブレットの入力を直してから読み直す（文字化けした分は数えていません）', where:'ハンディスキャナーの入力が変わっています（JT…→NG… など）'});
   for(const g of R.list){
     if(g.status==='none') continue;
     const where=`${g.maker}　${fmtDateW(g.date)}${g.bin?` 便${g.bin}`:''}　${[...g.sebango].join(' / ')}　${g.part}`;
@@ -2282,8 +2291,8 @@ function anSay(text){
 function anAlert(reds){
   if(!anSnd() || !reds.length) return;
   AN_BEEP_AT=Date.now(); anBeep();
-  const nd=reds.filter(x=>x.kind==='dup').length, ng=reds.length-nd;
-  const t=[ng?'枝番の抜けがあります':'', nd?'枝番の重複があります':''].filter(Boolean).join('。');
+  const nd=reds.filter(x=>x.kind==='dup').length, nc=reds.filter(x=>x.kind==='cmk').length, ng=reds.length-nd-nc;
+  const t=[nc?'読み取りが文字化けしています。読み取りを止めてください':'', ng?'枝番の抜けがあります':'', nd?'枝番の重複があります':''].filter(Boolean).join('。');
   setTimeout(()=>anSay(t+'。確認してください。'), 1100);
 }
 function anBeep(){
@@ -2299,14 +2308,14 @@ function andonCheck(R){
   for(const it of items){
     live.add(it.k); if(ack.has(it.k)) continue;
     if(!AN_SEEN.has(it.k)) AN_SEEN.set(it.k, now);
-    it.red = it.kind==='dup' || now-AN_SEEN.get(it.k)>=wait;
+    it.red = it.kind==='dup' || it.kind==='cmk' || now-AN_SEEN.get(it.k)>=wait;
     if(it.red && !AN_RANG.has(it.k)){ AN_RANG.add(it.k); fresh=true; }
     show.push(it);
   }
   for(const k of [...AN_SEEN.keys()]) if(!live.has(k)){ AN_SEEN.delete(k); AN_RANG.delete(k); }   // 埋まった枝番は消す
   show.sort((a,b)=>(b.red-a.red)||(a.kind<b.kind?-1:1));
   el.hidden=!show.length;
-  el.innerHTML=show.map(it=>`<div class="an${it.red?'':' wait'}" role="alert"><span><b>${it.red?'⚠ ':'… 確認中 '}${esc(it.text)}</b><br>${esc(it.where)}<br>${esc(it.sub)}${it.red?'':`<br>（${Math.ceil((wait-(now-AN_SEEN.get(it.k)))/60e3)}分以内に埋まらなければ知らせます）`}</span><span style="display:flex;gap:6px"><button class="btn sm ghost" type="button" data-anopen="${esc(it.g.key)}">開く</button>${it.red?`<button class="btn sm" type="button" data-anack="${esc(it.k)}">確認した</button>`:''}</span></div>`).join('');
+  el.innerHTML=show.map(it=>`<div class="an${it.red?'':' wait'}" role="alert"><span><b>${it.red?'⚠ ':'… 確認中 '}${esc(it.text)}</b><br>${esc(it.where)}<br>${esc(it.sub)}${it.red?'':`<br>（${Math.ceil((wait-(now-AN_SEEN.get(it.k)))/60e3)}分以内に埋まらなければ知らせます）`}</span><span style="display:flex;gap:6px">${it.g?`<button class="btn sm ghost" type="button" data-anopen="${esc(it.g.key)}">開く</button>`:''}${it.red?`<button class="btn sm" type="button" data-anack="${esc(it.k)}">確認した</button>`:''}</span></div>`).join('');
   const nRed=show.filter(x=>x.red).length;
   if(nRed) document.title=`【あんどん ${nRed}件】出荷漏れチェック`; else if(/あんどん/.test(document.title)) document.title='出荷漏れチェック';
   const reds=show.filter(x=>x.red);
