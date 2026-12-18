@@ -238,7 +238,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.50 自動照合 <span style="white-space:nowrap">版 2026-12-18d</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.51 自動照合 <span style="white-space:nowrap">版 2026-12-18e</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -448,8 +448,25 @@ function slotsOfDate(d){
   const m=new Map(); for(const r of S.plans.flatMap(p=>p.rows)) m.set(`${r.date}|${r.bin}`, r);
   return [...m.values()].filter(r=>d==null||r.date===d).sort((a,b)=> a.date.localeCompare(b.date) || (+a.bin||0)-(+b.bin||0)).map(r=>`${r.date}|${r.bin}`);
 }
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ showMsg("この端末に保存できませんでした（容量不足など）。CSVで残りを控えてください。","err"); } }
-function load(){ try{ const t=localStorage.getItem(KEY); if(t){ const o=JSON.parse(t); if(o && Array.isArray(o.plans)) { S=Object.assign(S,o); if(o.date && o.date!=="all" && !o.from){ S.legacyDate=o.date; } delete S.date; return true; } } }catch(e){} return false; }
+/* v26.51（2026-12-18e）：受注・照合データ（S）は localStorage ではなく IndexedDB（"shukka-auto" の "h"・キー "S"）に残す。
+   localStorage は github.io の全ツールで合わせて約5MBしかなく、3日分の照合データで「容量不足」になっていた（12/18）。
+   IndexedDB はずっと大きく使える。IndexedDB に入ったら localStorage の古いコピーは消して、ほかのツールの分を空ける。
+   IndexedDB が使えない端末だけ、今までどおり localStorage に入れる */
+let S_DB=null, S_SAVED=0, S_FAIL=false;
+function sDb(){ if(!S_DB) S_DB=new Promise((res,rej)=>{ const r=indexedDB.open("shukka-auto",1); r.onupgradeneeded=()=>r.result.createObjectStore("h"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }).catch(e=>{ S_DB=null; throw e; }); return S_DB; }
+function sLs(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); return true; }catch(e){ return false; } }
+function save(){ const n=++S_SAVED, v={o:JSON.parse(JSON.stringify(S)), at:Date.now()};
+  sDb().then(db=>new Promise((res,rej)=>{ const tx=db.transaction("h","readwrite"); tx.objectStore("h").put(v,"S"); tx.oncomplete=res; tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error); }))
+    .then(()=>{ S_FAIL=false; try{ localStorage.removeItem(KEY); }catch(e){} })
+    .catch(()=>{ if(n!==S_SAVED) return; if(!sLs()){ S_FAIL=true; showMsg("この端末に保存できませんでした（容量不足など）。CSVで残りを控えてください。","err"); } }); }
+function loadObj(o){ if(o && Array.isArray(o.plans)) { S=Object.assign(S,o); if(o.date && o.date!=="all" && !o.from){ S.legacyDate=o.date; } delete S.date; return true; } return false; }
+function load(){ try{ const t=localStorage.getItem(KEY); if(t){ if(loadObj(JSON.parse(t))) return true; } }catch(e){} return false; }
+// 開いたとき：IndexedDB の分を読む（localStorage の古いコピーより新しい）。読む前に照合・追加で S が変わっていたら、そちらを使う
+function loadIdb(){ const n=S_SAVED;
+  return sDb().then(db=>new Promise((res,rej)=>{ const q=db.transaction("h").objectStore("h").get("S"); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }))
+    .then(v=>{ if(n!==S_SAVED) return; if(v && v.o && loadObj(v.o)){ try{ render(); }catch(e){} }
+      else { try{ if(localStorage.getItem(KEY)) save(); }catch(e){} } })   // まだ localStorage にだけある端末は、IndexedDB へ移す
+    .catch(()=>{}); }
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const tnOf = x => (typeof termName==="function" ? termName(x) : String(x||"").split("\\").pop());   // 起動直後（後ろの script を読む前）でも止まらないように
@@ -1290,6 +1307,7 @@ function loadSample(){
 }
 if(typeof XLSX==="undefined") showMsg("Excel読込ライブラリを読み込めませんでした。CSVは読めます。Excelはネット接続を確認して再読み込みしてください。","err");
 load();
+loadIdb();   // render より先に呼ぶ（受注があると、最初の render は後ろの script の A を読む前で止まるため）
 render();
 </script>
 <script>
@@ -1311,6 +1329,8 @@ let DIR = null, PERM = "none", RUNNING = false;
    フォルダーと同じ形にして照合する。読むだけ（結果Excel・閲覧用ページ・日付別への片付けは職場PCが行う） */
 const GASCFG_KEY = "shukkaAutoGas";
 let GAS = false, GAS_AT = "", GAS_NOTE = [];
+const DIRPC_KEY = "shukka-auto-dirpc";   // v26.51：フォルダーを選んだ職場PCの目印（フォルダーの設定が消えたら知らせる）
+let DIRLOST_MSG = "";
 /* v26.28：照合の結果を左右する設定は、職場PCのものをドライブ（出荷漏れ照合結果\出荷漏れ照合_設定.json）に置き、
    読むだけのPCは毎回その設定で照合する（PCごとに設定がちがって結果が分かれないように＝標準化） */
 const SHARE_KEYS=["ageDays","sub","newestOnly","relDays","incPast","ranges","planKw","scanKw","archDir","outDir"];
@@ -1550,6 +1570,7 @@ async function runOnce(trigger){
     if(stale.length) entry.text += `　※最後の読み取りから${FRESH_MIN}分以上Driveに上がっていない端末：${stale.map(x=>`${x.name}（${x.last.slice(11,16)}）`).join("・")}。残りの中には、読み取り済みでまだアップされていない分が含まれます`;
     if(driveMiss.length){ entry.text += `　※マイドライブに受注データがありません：${driveMiss.join("・")}。G:\\マイドライブ に入れて、もう一度「今すぐ照合」を押してください`; entry.ok=false; }
     if(skipped.length){ entry.text += `　※Googleドライブの同期中で読めなかったファイル ${skipped.length}件（次の照合で読みます）`; notes.push(...skipped.map(x=>`同期中で読めず：${x}`)); }
+    if(GAS && DIRLOST_MSG){ entry.text = "⛔ "+DIRLOST_MSG+"　"+entry.text; entry.ok=false; }
     if(notes.length) entry.notes=notes;
     alarm(`${hmOf(t0)} ${trigger}　${entry.text}`, entry.ok);
   }catch(e){
@@ -2075,12 +2096,13 @@ function initAutoUI(){
     else if(b.id==="alarmAck"){ $("alarm").hidden=true; document.title="出荷漏れチェック"; }
     else if(b.id==="pickDir"){
       if(gasCfg() && !confirm("フォルダーを選ぶのは、自動運転で照合する職場PCだけです。このPCでも結果Excelの保存・日付別への片付けを行うようになります。続けますか？\n（ほかのPCは、フォルダーを選ばずに「今すぐ照合」でドライブを読むだけにしてください）")) return;
-      try{ DIR=await window.showDirectoryPicker({id:"shukka-auto", mode:"readwrite"}); await idbPut("dir",DIR); await checkPerm(true); }catch(err){ if(err.name!=="AbortError") alarm("フォルダーを選べませんでした："+err.message,false); }
+      try{ DIR=await window.showDirectoryPicker({id:"shukka-auto", mode:"readwrite"}); await idbPut("dir",DIR); try{ localStorage.setItem(DIRPC_KEY,"1"); }catch(e){} await checkPerm(true); }catch(err){ if(err.name!=="AbortError") alarm("フォルダーを選べませんでした："+err.message,false); }
       paintAuto();
     }
     else if(b.id==="dropDir"){
       if(!confirm("このPCのフォルダー設定を外して、Googleドライブを読むだけにします（結果Excelの保存・日付別への片付けは職場PCが行います）。よろしいですか？")) return;
       try{ await idbPut("dir",null); await idbPut("res",null); }catch(e){}
+      try{ localStorage.removeItem(DIRPC_KEY); }catch(e){}
       A.auto=false; saveA(); location.reload(); return;
     }
     else if(b.id==="pickRes"){
@@ -2121,14 +2143,18 @@ function initAutoUI(){
   loadA();
   if(!("showDirectoryPicker" in window)){ $("fsUnsupported").hidden=false; ["pickDir","autoStart","runNow"].forEach(id=>$(id).disabled=true); }
   initAutoUI();
-  try{ DIR=await idbGet("dir")||null; }catch(e){ DIR=null; }
+  try{ DIR=await idbGet("dir")||null; }catch(e){ await sleep(1500); try{ DIR=await idbGet("dir")||null; }catch(e2){ DIR=null; } }
   try{ RES=await idbGet("res")||null; }catch(e){ RES=null; }
+  // v26.51：前にフォルダーを選んでいた職場PCなのに、フォルダーの設定が消えている（12/18 8:35〜 読むだけに切りかわり、ドライブへの書き出しが止まった）
+  let dirLost=false; try{ dirLost=!DIR && localStorage.getItem(DIRPC_KEY)==="1"; if(DIR) localStorage.setItem(DIRPC_KEY,"1"); }catch(e){}
   // フォルダーを選んでいない端末で、表紙の ⚙ に GAS が入っていれば、GAS経由で読む（読むだけ）
   if(!DIR && gasCfg()){ GAS=true; PERM="granted"; $("fsUnsupported").hidden=true; $("runNow").disabled=false; $("autoStart").disabled=false;
     const g=$("gasNote"); if(g) g.hidden=false; }
+  if(dirLost) DIRLOST_MSG="この職場PCのフォルダーの設定が消えています。結果Excel・閲覧用ページをドライブに書き出していません。「フォルダーを選ぶ」で G:\\マイドライブ を選び直してください（読むだけにする場合は「フォルダーを外す」）。";
   await checkPerm(false); await checkResPerm(false);
   checkGap("画面が閉じられた・再読み込みされた、またはブラウザがタブを休止させた可能性");
   if(A.auto){ if(PERM==="granted") keepAwake(true); else alarm("自動運転は「許可待ち」で止まっています。「アクセスを許可」を押すと再開します。",false); }
+  if(DIRLOST_MSG) alarm(DIRLOST_MSG,false);
   paintAuto();
   setInterval(tick, 20e3); tick();
   A.resSync=false; saveA();   // v26.21：照合画面からのコピーはやめ、RESULTを直接読む（ドライブへの保存はバッチが行う）
