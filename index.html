@@ -218,6 +218,11 @@ textarea#csvbox{width:100%;min-height:120px;font-family:var(--mono);font-size:.7
 .freshlist span.lost small{color:#fff}
 td.cm{padding:4px 6px}
 .cmbox{display:flex;gap:4px;align-items:center}
+label.excl{display:inline-flex;align-items:center;gap:3px;font-size:.78rem;white-space:nowrap;cursor:pointer;color:var(--muted);min-height:34px;padding:0 4px;border:1px solid var(--line);border-radius:8px}
+label.excl input{width:18px;height:18px;margin:0}
+tr.exbin td{background:#e5e7eb!important;color:#374151}
+tr.exrow td{color:#9ca3af;background:#f9fafb}
+.pill.exc{background:#e5e7eb;color:#4b5563}
 select.cmsel{min-height:34px;max-width:96px;border:1px solid var(--line);border-radius:8px;padding:2px 4px;font:inherit;font-size:.8rem;background:var(--surface2);color:var(--ink);cursor:pointer}
 select.cmsel:focus{outline:3px solid var(--accent);outline-offset:1px}
 input.cmt{flex:1;width:100%;min-width:130px;min-height:34px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;font:inherit;font-size:.84rem;background:var(--surface);color:var(--ink)}
@@ -239,7 +244,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.52 自動照合 <span style="white-space:nowrap">版 2026-12-24</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.53 自動照合 <span style="white-space:nowrap">版 2026-12-24b</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -808,14 +813,16 @@ function compute(){
     const g=groups.get(k); if(!g.srcs) g.srcs=new Map(); if(r.srcs) for(const [fn,n] of r.srcs) g.srcs.set(fn,(g.srcs.get(fn)||0)+n); g.rows.push(r); g.sebango.add(r.sebango); g.dest.add(destOf(r));
     g.plan+=r.cards; g.done+=r.got; g.remain+=Math.max(r.cards-r.got,0); g.over+=Math.max(r.got-r.cards,0); if(r.last>g.last) g.last=r.last;
   }
-  const list=[...groups.values()];
-  for(const g of list){
+  let list=[...groups.values()];
+  // v26.53：別工程で出荷する品番（A.excl・品番ごと・毎日）は照合の対象外。残り・なぜ？・あんどん・異常処置指示書・Excelの残りに数えない
+  const EX=(typeof A!=="undefined"&&A.excl)||{}; const excl=list.filter(g=>EX[exKey(g)]); list=list.filter(g=>!EX[exKey(g)]);
+  for(const g of [...list,...excl]){
     g.status = g.done===0 ? "none" : g.over>0 ? "over" : g.remain>0 ? "part" : "done";
     g.binLabel = `${fmtDate(g.date)}${g.bin?` 便${g.bin}`:""}`;
   }
   list.sort((a,b)=> a.maker.localeCompare(b.maker) || a.date.localeCompare(b.date) || (+a.bin||0)-(+b.bin||0) || a.part.localeCompare(b.part));
   const dupsSame=dups.filter(d=>d.first===d.t), dupsRe=dups.filter(d=>d.first!==d.t);
-  return {slots, plans:[...planInfo.values()], isAll, list, dups, dupsSame, dupsRe, ngs, unplanned, outside, unparsed, noOrder};
+  return {slots, plans:[...planInfo.values()], isAll, list, excl, dups, dupsSame, dupsRe, ngs, unplanned, outside, unparsed, noOrder};
 }
 
 /* ---------- 描画 ---------- */
@@ -860,6 +867,35 @@ document.addEventListener('click', e=>{ if(e.target.closest && e.target.closest(
     try{ v?localStorage.setItem(AIP_KEY,v):localStorage.removeItem(AIP_KEY); }catch(e){}
     b.textContent=v?'保存しました':'消しました'; setTimeout(()=>b.textContent='保存',1500); if(typeof render==='function') render(); });
 })();
+
+/* ---------- v26.53：別工程で出荷する品番を対象外にする（ユーザー依頼） ----------
+   品番ごと・毎日（戻すまで続く）。A.excl に {品番:{part,sb,maker,at}} で持ち、職場PCの設定としてドライブで共有（SHARE_KEYS）。
+   読むだけのPCは職場PCの設定に従う（変えられない＝標準化）。対象外の行は表の下に灰色でまとめて見せる（見える化）。 */
+function exKey(g){ return (g.rows&&g.rows[0]&&g.rows[0].pn) || g.part; }
+function exEditable(){ try{ return !GAS; }catch(e){ return true; } }
+function setExcl(k, on, g){
+  if(!exEditable()){ alert("対象外の設定は職場PCで変えてください（この端末は職場PCの設定で照合しています）。"); render(); return; }
+  if(!A.excl) A.excl={};
+  if(on){ if(!confirm(`品番 ${g?g.part:k} を、今後ずっと照合の対象外にしますか？\n（別工程で出荷するもの。残り・なぜ？・あんどんに出なくなります。表の下の「対象外」から戻せます）`)){ render(); return; }
+    A.excl[k]={part:g?g.part:k, sb:g?[...g.sebango].join(" / "):"", maker:g?g.maker:"", at:new Date().toISOString()}; }
+  else { if(!confirm(`品番 ${(A.excl[k]&&A.excl[k].part)||k} を照合の対象に戻しますか？`)) return; delete A.excl[k]; }
+  saveA(); if(typeof writeShare==="function") writeShare(true); render(); if(typeof queueSnap==="function") queueSnap();
+}
+document.addEventListener("change", e=>{ const t=e.target; if(!(t.matches&&t.matches("input.exc"))) return; const g=LAST&&LAST.list.find(x=>exKey(x)===t.dataset.ex); setExcl(t.dataset.ex, t.checked, g); });
+document.addEventListener("click", e=>{ const b=e.target.closest&&e.target.closest("button.unexc"); if(!b) return; e.stopPropagation(); setExcl(b.dataset.ex, false); }, true);
+function exclHtml(R){
+  const xs=(R.excl||[]).filter(g=>(UI.maker==="all"||g.maker===UI.maker));
+  const ro=!exEditable();
+  // 今回の受注にない対象外の品番も、戻せるように出す
+  const shown=new Set((R.excl||[]).map(exKey)), rest=Object.entries((typeof A!=="undefined"&&A.excl)||{}).filter(([k])=>!shown.has(k));
+  if(!xs.length && !rest.length) return "";
+  let h=`<tr class="bin exbin"><td colspan="10">対象外（別工程で出荷）　<span class="mono">${new Set(xs.map(exKey)).size}品番${rest.length?`・今回の受注にない品番 ${rest.length}`:""}</span>　<small>照合・残り・なぜ？・あんどんに数えません${ro?"（職場PCの設定）":""}</small></td></tr>`;
+  const btn=k=>ro?"":`<button class="btn sm ghost unexc" type="button" data-ex="${esc(k)}">↩ 対象に戻す</button>`;
+  const agg=new Map(); for(const g of xs){ const k=exKey(g); const o=agg.get(k)||{g,n:0,plan:0,done:0,last:"",dest:new Set(),bins:[]}; o.n++; o.plan+=g.plan; o.done+=g.done; if(g.last>o.last) o.last=g.last; g.dest.forEach(d=>o.dest.add(d)); o.bins.push(`${fmtDate(g.date)}${g.bin?` 便${g.bin}`:""}`); agg.set(k,o); }
+  for(const [k,o] of agg){ const g=o.g; h+=`<tr class="exrow"><td><span class="pill exc">対象外</span></td><td class="mono">${esc([...g.sebango].join(" / "))}</td><td class="mono">${esc(g.part)}</td><td>${esc([...o.dest].join("、"))}<br><small>${esc(o.bins.slice(0,2).join("・"))}${o.n>2?` ほか${o.n-2}便`:""}</small></td><td class="n">${o.plan}</td><td class="n">${o.done}</td><td class="n zero">—</td><td></td><td class="mono">${esc(o.last?o.last.slice(5,16):"—")}</td><td class="cm">${btn(k)}</td></tr>`; }
+  for(const [k,o] of rest) h+=`<tr class="exrow"><td><span class="pill exc">対象外</span></td><td class="mono">${esc(o.sb||"")}</td><td class="mono">${esc(o.part||k)}</td><td><small>${esc(o.maker||"")}</small></td><td class="n">—</td><td class="n">—</td><td class="n zero">—</td><td></td><td class="mono">—</td><td class="cm">${btn(k)}</td></tr>`;
+  return h;
+}
 
 function render(){
   const R = LAST = compute();
@@ -929,12 +965,13 @@ function render(){
     const [lab,cls]=STATUS[g.status]; const pct=Math.min(100, g.plan? g.done/g.plan*100 : 0); const open=UI.open.has(g.key);
     html+=`<tr class="grp" tabindex="0" data-k="${esc(g.key)}" aria-expanded="${open}"><td><span class="pill ${cls}">${lab}</span>${nazeBtn(g)}</td><td class="mono">${esc([...g.sebango].join(" / "))}${(()=>{ if(!isEk(g.maker)) return ""; const k=kyohoOf(g.rows[0]&&g.rows[0].pn); return k ? `<br><small class="ky">協豊 ${esc(k)}</small>` : `<br><small class="ky none">協豊 －</small>`; })()}</td><td class="mono">${esc(g.part)}</td><td>${esc([...g.dest].join("、"))}${orderLines(g)}</td>
       <td class="n">${g.plan}</td><td class="n">${g.done}</td><td class="n ${g.remain?"remain":"zero"}">${g.remain}</td>
-      <td><div class="bar ${cls}"><i style="width:${pct.toFixed(0)}%"></i></div></td><td class="mono">${esc(g.last ? g.last.slice(5,16) : "—")}</td><td class="cm"><div class="cmbox"><input class="cmt" type="text" maxlength="60" data-ck="${esc(g.key)}" value="${esc(cmtOf(g.key))}" placeholder="未納・夕方作業など" aria-label="コメント（${esc(g.part)}）"><select class="cmsel" data-ck="${esc(g.key)}" aria-label="コメントを選ぶ（${esc(g.part)}）">${CMT_OPTS}</select></div></td></tr>`;
+      <td><div class="bar ${cls}"><i style="width:${pct.toFixed(0)}%"></i></div></td><td class="mono">${esc(g.last ? g.last.slice(5,16) : "—")}</td><td class="cm"><div class="cmbox"><input class="cmt" type="text" maxlength="60" data-ck="${esc(g.key)}" value="${esc(cmtOf(g.key))}" placeholder="未納・夕方作業など" aria-label="コメント（${esc(g.part)}）"><select class="cmsel" data-ck="${esc(g.key)}" aria-label="コメントを選ぶ（${esc(g.part)}）">${CMT_OPTS}</select><label class="excl" title="別工程で出荷する品番を、照合の対象外にする（戻せます）"><input class="exc" type="checkbox" data-ex="${esc(exKey(g))}"${exEditable()?"":" disabled"}>対象外</label></div></td></tr>`;
     if(open){ const gb = g.status==="none" ? "" : gbHtml(g,R);
       if(g.status==="part" || g.status==="over" || gb){ html+=`<tr class="src"><td></td><td colspan="9">${gb?`<div class="gb"><div class="gbt">現物確認</div>${gb}</div>`:""}<div class="gbf">読み取りデータ：${[...(g.srcs||[])].map(([fn,n])=>`<b>${esc(fn)}</b>（${n}枚）`).join("、")||"—"}</div></td></tr>`; } }
     if(open){ for(const r of g.rows){ html+=`<tr class="det"><td colspan="3">番号 <span class="mono">${esc(r.doc||"-")}</span>${r.orderNo?`　オーダー <span class="mono">${esc(r.orderNo)}</span>`:""}${r.uke?`　受入 ${esc(r.uke)}`:""}　背番号 <span class="mono">${esc(r.sebango)}</span></td><td>${esc(destOf(r))}${r.mrDate?`　メイン ${esc(r.mrDate)}-${r.mrSeq}`:""}</td><td class="n">${r.cards}</td><td class="n">${r.got}</td><td class="n">${Math.max(r.cards-r.got,0)}</td><td colspan="3">収容数 ${esc(r.pack)}${r.srcs&&r.srcs.size?`<br>読み取り：${[...r.srcs].map(([fn,n])=>`${esc(fn)}（${n}）`).join("、")}`:""}</td></tr>`; } }
   }
   const act=document.activeElement, actK=act&&act.matches&&act.matches("input.cmt")?act.dataset.ck:null, actS=actK?act.selectionStart:0;
+  html += exclHtml(R);
   tb.innerHTML = html || `<tr><td colspan="10" class="empty">${S.plans.length?"条件に合う行はありません":"受注データを読み込むと、ここに品番・便ごとの照合状況が出ます"}</td></tr>`;
 
   if(actK){ const el=[...tb.querySelectorAll("input.cmt")].find(x=>x.dataset.ck===actK); if(el){ el.focus(); try{ el.setSelectionRange(actS,actS); }catch(e){} } }
@@ -1246,7 +1283,7 @@ document.addEventListener("change", e=>{ const t=e.target; if(t.matches&&t.match
 document.getElementById("rangeAll").addEventListener("click", ()=>{ S.from=""; S.to=""; for(const p of S.plans){ p.from=""; p.to=""; } UI.bin="all"; UI.open.clear(); save(); render(); });
 
 document.addEventListener("click", e=>{
-  if(e.target.closest("input.cmt,select.cmsel")) return;   // コメント欄の操作では行を開閉しない
+  if(e.target.closest("input.cmt,select.cmsel,label.excl,button.unexc")) return;   // コメント欄・対象外の操作では行を開閉しない
   const t=e.target.closest("button,tr.grp"); if(!t) return;
   if(t.dataset.rm){ const id=t.dataset.rm; S.files=S.files.filter(f=>f.id!==id); S.records=S.records.filter(r=>r.f!==id); S.sample=false; save(); render(); return; }
   if(t.dataset.unlock){ UI.unlock.add(t.dataset.unlock); render(); return; }
@@ -1321,7 +1358,7 @@ render();
 const AKEY = "shukka-auto-v1";
 const DOW = ["日","月","火","水","木","金","土"];
 let A = { days:[1,2,3,4,5,6], times:["08:30","12:00","15:30"], planKw:"受注、一致", scanKw:"誤品照合、HTRESULT、SUISUI", ageDays:7,
-          newestOnly:true, sub:false, relDays:1, incPast:false, auto:false, lastRuns:{}, log:[], ranges:{}, resSync:true, resSince:0, resSent:{}, resLast:'', archive:true, archDir:"日付別データ", lastArchive:"", outDir:"出荷漏れ照合結果" };
+          newestOnly:true, sub:false, relDays:1, incPast:false, auto:false, lastRuns:{}, log:[], ranges:{}, excl:{}, resSync:true, resSince:0, resSent:{}, resLast:'', archive:true, archDir:"日付別データ", lastArchive:"", outDir:"出荷漏れ照合結果" };
 let DIR = null, PERM = "none", RUNNING = false;
 
 /* ---------- Googleドライブを GAS 経由で読む（v26.26） ----------
@@ -1334,7 +1371,7 @@ const DIRPC_KEY = "shukka-auto-dirpc";   // v26.51：フォルダーを選んだ
 let DIRLOST_MSG = "";
 /* v26.28：照合の結果を左右する設定は、職場PCのものをドライブ（出荷漏れ照合結果\出荷漏れ照合_設定.json）に置き、
    読むだけのPCは毎回その設定で照合する（PCごとに設定がちがって結果が分かれないように＝標準化） */
-const SHARE_KEYS=["ageDays","sub","newestOnly","relDays","incPast","ranges","planKw","scanKw","archDir","outDir"];
+const SHARE_KEYS=["excl","ageDays","sub","newestOnly","relDays","incPast","ranges","planKw","scanKw","archDir","outDir"];
 const SHARE_FILE="出荷漏れ照合_設定.json";
 let SHARE_LAST="", SHARE_T=null, GAS_CFG=null;
 function shareObj(){ const o={}; SHARE_KEYS.forEach(k=>o[k]=A[k]); return o; }
@@ -1974,6 +2011,8 @@ async function writeExcel(name, t0, tot, planF, notes){
   XLSX.utils.book_append_sheet(wb, sheet(ng,[12,10,19,8,16,10,10,5,40,30]), "NG・照合不一致");
   XLSX.utils.book_append_sheet(wb, sheet(bin,[18,16,12,8,8,12]), "便別");
   XLSX.utils.book_append_sheet(wb, sheet(rem,[16,12,5,8,8,10,16,30,14,12,8,8,6,19,30]), "全明細");
+  const exs=[["メーカー","納入指示日","便","背番号","品番","納入先","かんばん枚数","照合済","最終スキャン","対象外にした日時"], ...(R.excl||[]).map(g=>{ const o=(A.excl||{})[exKey(g)]||{}; return [g.maker,fmtDateW(g.date),g.bin,[...g.sebango].join(" / "),g.part,[...g.dest].join("、"),g.plan,g.done,g.last,o.at?new Date(o.at).toLocaleString("ja-JP"):""]; })];
+  XLSX.utils.book_append_sheet(wb, sheet(exs,[16,12,5,8,16,30,8,8,19,19]), "対象外（別工程）");
   const buf=XLSX.write(wb,{bookType:"xlsx",type:"array"});
   const od=await DIR.getDirectoryHandle(A.outDir,{create:true});
   const fh=await od.getFileHandle(name,{create:true});
