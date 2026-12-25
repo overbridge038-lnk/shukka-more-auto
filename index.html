@@ -220,6 +220,8 @@ td.cm{padding:4px 6px}
 .cmbox{display:flex;gap:4px;align-items:center}
 label.excl{display:inline-flex;align-items:center;gap:3px;font-size:.78rem;white-space:nowrap;cursor:pointer;color:var(--muted);min-height:34px;padding:0 4px;border:1px solid var(--line);border-radius:8px}
 label.excl input{width:18px;height:18px;margin:0}
+.stopnote{font-weight:700;color:#fff;background:#d9480f;border-radius:6px;padding:3px 8px;margin-bottom:4px;white-space:normal;word-break:auto-phrase}
+#stopInfo.ng{color:#c0392b;font-weight:700}
 tr.exbin td{background:#e5e7eb!important;color:#374151}
 tr.exrow td{color:#9ca3af;background:#f9fafb}
 .pill.exc{background:#e5e7eb;color:#4b5563}
@@ -244,7 +246,7 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
 <div class="wrap">
   <header>
     <div>
-      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.53 自動照合 <span style="white-space:nowrap">版 2026-12-24b</span></small></h1>
+      <h1>出荷漏れチェック <small style="font-size:.6em;color:var(--muted);font-weight:400">v26.54 自動照合 <span style="white-space:nowrap">ver 2026-12-25</span></small></h1>
       <p class="sub">メーカーごとの受注データのかんばん枚数から、スキャナーの照合データを差し引いて残りを管理します</p>
     </div>
     <div class="ctrls">
@@ -408,7 +410,8 @@ input.cmt:focus{outline:3px solid var(--accent);outline-offset:1px}
     <div hidden>
     </div>
     <div class="tablebox">
-      <table>
+      <p class="note" id="stopInfo"></p>
+    <table>
         <thead><tr>
           <th>状態</th><th>背番号</th><th>品番</th><th>納入先</th>
           <th class="n">かんばん枚数</th><th class="n">照合済</th><th class="n">残り</th><th style="width:110px">進み</th><th>最終スキャン</th><th style="min-width:240px">コメント</th>
@@ -551,7 +554,7 @@ function parsePlanRows(rows, name){
     const dest = g("destName") ? `${g("destName")} ${g("uke")}`.trim() : [g("dest1"),g("dest"),g("destArea")].filter(Boolean).join("-");
     out.push({ maker, part:part.replace(/^\s+/,""), pn:norm(part), sebango:g("sebango"), cards, qty, pack:g("pack"),
       date:normDate(idx.date>=0 ? r[idx.date] : ""), bin:g("bin") ? String(parseInt(g("bin"),10)||g("bin")) : "",
-      doc, gyo:g("gyo"), dest, sup:(g("dest1") && !g("destName")) ? [g("sup1"),g("sup"),g("supArea")].filter(Boolean).join("-") : "", uke:g("uke"), mrDate:g("mrDate"), mrSeq:parseInt(g("mrSeq"),10)||0, orderNo:g("order") });
+      doc, gyo:g("gyo"), dest, tk:[g("sup"),g("dest"),g("destArea"),g("uke"),g("order")], sup:(g("dest1") && !g("destName")) ? [g("sup1"),g("sup"),g("supArea")].filter(Boolean).join("-") : "", uke:g("uke"), mrDate:g("mrDate"), mrSeq:parseInt(g("mrSeq"),10)||0, orderNo:g("order") });
   }
   if(!out.length) throw new Error("かんばん枚数のある行がありませんでした。");
   const makers=[...makerCounts.keys()];
@@ -825,6 +828,66 @@ function compute(){
   return {slots, plans:[...planInfo.values()], isAll, list, excl, dups, dupsSame, dupsRe, ngs, unplanned, outside, unparsed, noOrder};
 }
 
+/* ---------- v26.54：早見表STOPなのに受注がある行に備考を出す（ユーザー依頼） ----------
+   客先のまちがいで早見表がSTOPでも実際はオーダーがある。残りの数え方は変えず、備考で知らせる（調べる時間を減らす）。
+   STOPの情報は「積み付け表 作成ツール」で読み込んだ早見表（オーダーチケット照合用データ）から受け取る：
+   ①この端末（IndexedDB ticketShogo）②選んだドライブのフォルダー ③Apps Script。新しいほうを使う。 */
+const STOPS = new Map(); let STOP_AT = "", STOP_SRC = "", STOP_BUSY = false, STOP_GAS_T = 0;
+const STOP_NOTE = "早見表STOP・受注あり（出荷する）";
+function stopKeyOf(r){
+  let a = r.tk;
+  if(!a || !a[0]){   // 前の版で読み込んだ受注（e-かんばん）：「事業体-番号-工区」から取り出す
+    const s=String(r.sup||"").split("-"), d=String(r.dest||"").split("-");
+    if(s.length!==3 || d.length!==3) return "";
+    a=[s[1], d[1], d[2], r.uke, r.orderNo];
+  }
+  const no=String(a[4]||""); if(no.length<10) return "";
+  return [a[0],a[1],a[2],a[3],no.slice(0,8),no.slice(8,10)].join("|").toLowerCase();
+}
+function stopNoteOf(g){
+  if(!STOPS.size) return "";
+  const nos=[...new Set(g.rows.filter(r=>STOPS.has(stopKeyOf(r))).map(r=>`${r.orderNo.slice(4,6)}/${r.orderNo.slice(6,8)}_${r.orderNo.slice(8,10)}`))].sort();
+  return nos.length ? `${STOP_NOTE} ${nos.join("、")}` : "";
+}
+function useStopData(d, src){
+  if(!d || d.kind!=="ticket-data" || !Array.isArray(d.orders) || String(d.createdAt)<=STOP_AT) return false;
+  STOP_AT=String(d.createdAt); STOP_SRC=src; STOPS.clear();
+  for(const o of d.orders) if(o.code0==="STOP") STOPS.set([o.sup,o.dst,o.dstK,o.uke,o.oDate,o.oSeq].join("|").toLowerCase(), 1);
+  return true;
+}
+function stopIdb(){ return new Promise(res=>{ try{
+  const q=indexedDB.open("ticketShogo",1);
+  q.onupgradeneeded=()=>q.result.createObjectStore("kv");
+  q.onsuccess=()=>{ const db=q.result; try{ const r=db.transaction("kv").objectStore("kv").get("data"); r.onsuccess=()=>{ db.close(); res(r.result); }; r.onerror=()=>{ db.close(); res(null); }; }catch(e){ db.close(); res(null); } };
+  q.onerror=()=>res(null);
+}catch(e){ res(null); } }); }
+async function loadStops(){
+  if(STOP_BUSY) return; STOP_BUSY=true;
+  try{
+    let changed=useStopData(await stopIdb(), "この端末");
+    try{ if(typeof DIR!=="undefined" && DIR && !DIR.gas && PERM==="granted"){ const f=await (await DIR.getFileHandle("チケット照合_データ.json")).getFile(); changed=useStopData(JSON.parse(await f.text()), "ドライブ")||changed; } }catch(e){}
+    if(Date.now()-STOP_GAS_T>10*60e3 && navigator.onLine){
+      STOP_GAS_T=Date.now();
+      for(const k of ["ticketGasCfg","shukkaAutoGas","shukkaMoreViewCfg","sangoZaikoCfg"]){
+        try{ const c=JSON.parse(localStorage.getItem(k)||"null"); if(!c||!c.gas||!c.key) continue;
+          const j=await (await fetch(c.gas+"?key="+encodeURIComponent(c.key)+"&app=ticket&part=data")).json();
+          if(j && j.ok && j.body){ changed=useStopData(j.body, "ドライブ")||changed; break; }
+        }catch(e){}
+      }
+    }
+    renderStopInfo();
+    if(changed) render();
+  } finally { STOP_BUSY=false; }
+}
+function renderStopInfo(){
+  const el=document.getElementById("stopInfo"); if(!el) return;
+  el.className = STOP_AT ? "note" : "note ng";
+  el.textContent = STOP_AT ? `早見表のSTOP情報：${STOPS.size}件（${new Date(STOP_AT).toLocaleDateString("ja-JP")} 読込分・${STOP_SRC}）。受注がある行は備考に出します。`
+    : "⚠ 早見表のSTOP情報がありません（備考は出ません）。「早見表→積み付け表変換」で早見表を読み込んでください。";
+}
+setTimeout(loadStops, 500); setInterval(loadStops, 60e3);
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) loadStops(); });
+
 /* ---------- 描画 ---------- */
 const STATUS = { none:["未出荷","none"], part:["途中","part"], done:["完了","done"], over:["過剰","over"] };
 let LAST=null;
@@ -965,7 +1028,7 @@ function render(){
     const [lab,cls]=STATUS[g.status]; const pct=Math.min(100, g.plan? g.done/g.plan*100 : 0); const open=UI.open.has(g.key);
     html+=`<tr class="grp" tabindex="0" data-k="${esc(g.key)}" aria-expanded="${open}"><td><span class="pill ${cls}">${lab}</span>${nazeBtn(g)}</td><td class="mono">${esc([...g.sebango].join(" / "))}${(()=>{ if(!isEk(g.maker)) return ""; const k=kyohoOf(g.rows[0]&&g.rows[0].pn); return k ? `<br><small class="ky">協豊 ${esc(k)}</small>` : `<br><small class="ky none">協豊 －</small>`; })()}</td><td class="mono">${esc(g.part)}</td><td>${esc([...g.dest].join("、"))}${orderLines(g)}</td>
       <td class="n">${g.plan}</td><td class="n">${g.done}</td><td class="n ${g.remain?"remain":"zero"}">${g.remain}</td>
-      <td><div class="bar ${cls}"><i style="width:${pct.toFixed(0)}%"></i></div></td><td class="mono">${esc(g.last ? g.last.slice(5,16) : "—")}</td><td class="cm"><div class="cmbox"><input class="cmt" type="text" maxlength="60" data-ck="${esc(g.key)}" value="${esc(cmtOf(g.key))}" placeholder="未納・夕方作業など" aria-label="コメント（${esc(g.part)}）"><select class="cmsel" data-ck="${esc(g.key)}" aria-label="コメントを選ぶ（${esc(g.part)}）">${CMT_OPTS}</select><label class="excl" title="別工程で出荷する品番を、照合の対象外にする（戻せます）"><input class="exc" type="checkbox" data-ex="${esc(exKey(g))}"${exEditable()?"":" disabled"}>対象外</label></div></td></tr>`;
+      <td><div class="bar ${cls}"><i style="width:${pct.toFixed(0)}%"></i></div></td><td class="mono">${esc(g.last ? g.last.slice(5,16) : "—")}</td><td class="cm">${stopNoteOf(g)?`<div class="stopnote">${esc(stopNoteOf(g))}</div>`:""}<div class="cmbox"><input class="cmt" type="text" maxlength="60" data-ck="${esc(g.key)}" value="${esc(cmtOf(g.key))}" placeholder="未納・夕方作業など" aria-label="コメント（${esc(g.part)}）"><select class="cmsel" data-ck="${esc(g.key)}" aria-label="コメントを選ぶ（${esc(g.part)}）">${CMT_OPTS}</select><label class="excl" title="別工程で出荷する品番を、照合の対象外にする（戻せます）"><input class="exc" type="checkbox" data-ex="${esc(exKey(g))}"${exEditable()?"":" disabled"}>対象外</label></div></td></tr>`;
     if(open){ const gb = g.status==="none" ? "" : gbHtml(g,R);
       if(g.status==="part" || g.status==="over" || gb){ html+=`<tr class="src"><td></td><td colspan="9">${gb?`<div class="gb"><div class="gbt">現物確認</div>${gb}</div>`:""}<div class="gbf">読み取りデータ：${[...(g.srcs||[])].map(([fn,n])=>`<b>${esc(fn)}</b>（${n}枚）`).join("、")||"—"}</div></td></tr>`; } }
     if(open){ for(const r of g.rows){ html+=`<tr class="det"><td colspan="3">番号 <span class="mono">${esc(r.doc||"-")}</span>${r.orderNo?`　オーダー <span class="mono">${esc(r.orderNo)}</span>`:""}${r.uke?`　受入 ${esc(r.uke)}`:""}　背番号 <span class="mono">${esc(r.sebango)}</span></td><td>${esc(destOf(r))}${r.mrDate?`　メイン ${esc(r.mrDate)}-${r.mrSeq}`:""}</td><td class="n">${r.cards}</td><td class="n">${r.got}</td><td class="n">${Math.max(r.cards-r.got,0)}</td><td colspan="3">収容数 ${esc(r.pack)}${r.srcs&&r.srcs.size?`<br>読み取り：${[...r.srcs].map(([fn,n])=>`${esc(fn)}（${n}）`).join("、")}`:""}</td></tr>`; } }
@@ -1045,7 +1108,7 @@ function insHtml(R,keys){
     const miss=ks.filter(o=>o.std&&o.remain&&o.miss.length&&o.got>0).map(o=>`${docs.length>1?esc(o.doc)+"：":""}枝番 ${esc(rngs(o.miss))}`);
     const dupE=ks.flatMap(o=>o.dups.map(x=>x.eda)), dupN=[...new Set(dupE.filter(x=>x!=null))].sort((a,b)=>a-b);
     const dup=dupE.length?[`二重読み ${dupE.length}回${dupN.length?`（枝番 ${esc(rngs(dupN))}）`:""}`]:[];
-    const note=[...miss, ...dup, ...(g.over?[`過剰${g.over}枚`]:[]), ...(cmtOf(g.key)?[`コメント：${esc(cmtOf(g.key))}`]:[])].join("<br>");
+    const note=[...miss, ...dup, ...(g.over?[`過剰${g.over}枚`]:[]), ...(stopNoteOf(g)?[esc(stopNoteOf(g))]:[]), ...(cmtOf(g.key)?[`コメント：${esc(cmtOf(g.key))}`]:[])].join("<br>");
     const k=ky(g);
     rows+=`<tr class="${cls}"><td class="c"><span class="tag ${cls}">${lab}</span></td>
       <td class="c"><span class="big">${esc(k||"－")}</span><br><small>（${esc([...g.sebango].join(" / "))}）</small></td>
@@ -1195,9 +1258,9 @@ document.addEventListener("keydown", e=>{ if(e.key==="Enter" && e.target.matches
 function makeCSV(sep){
   sep = sep || ",";
   const TEXT_COLS = new Set([4,5,7]);
-  const head=["メーカー","納入指示日","便","状態","背番号","協豊背番号","品番","納入先","納入番号/納品書番号","かんばん枚数","照合済","残り","最終スキャン","コメント"];
+  const head=["メーカー","納入指示日","便","状態","背番号","協豊背番号","品番","納入先","納入番号/納品書番号","かんばん枚数","照合済","残り","最終スキャン","コメント","備考"];
   const rows=[head];
-  for(const g of filtered(LAST.list)) for(const r of g.rows) rows.push([g.maker,g.date,g.bin,STATUS[g.status][0],r.sebango,isEk(g.maker)?kyohoOf(r.pn):"",r.part,destOf(r),r.doc,r.cards,r.got,Math.max(r.cards-r.got,0),r.last,cmtOf(g.key)]);
+  for(const g of filtered(LAST.list)) for(const r of g.rows) rows.push([g.maker,g.date,g.bin,STATUS[g.status][0],r.sebango,isEk(g.maker)?kyohoOf(r.pn):"",r.part,destOf(r),r.doc,r.cards,r.got,Math.max(r.cards-r.got,0),r.last,cmtOf(g.key),STOPS.has(stopKeyOf(r))?STOP_NOTE:""]);
   const special = new RegExp('["\\r\\n'+(sep==="\t"?"\\t":sep)+']');
   const cell=(c,i,isHead)=>{ let s=String(c??""); if(!isHead && TEXT_COLS.has(i) && s!=="") s='="'+s.replace(/"/g,'""')+'"'; return special.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
   return rows.map((r,ri)=>r.map((c,i)=>cell(c,i,ri===0)).join(sep)).join("\r\n");
@@ -1738,7 +1801,7 @@ const SNAP_NAME="出荷漏れ照合_最新.html";
 function snapData(t0, tot){
   const R=LAST;
   const rows=R.list.map(g=>({m:g.maker, d:g.date, dl:fmtDateW(g.date), b:g.bin, s:g.status, sb:[...g.sebango].join(" / "), ky:isEk(g.maker)?(kyohoOf(g.rows[0]&&g.rows[0].pn)||"－"):"", p:g.part,
-    dest:[...g.dest].join("、"), plan:g.plan, done:Math.min(g.done,g.plan), rem:g.remain, over:g.over, last:g.last?g.last.slice(5,16):"", c:cmtOf(g.key),
+    dest:[...g.dest].join("、"), plan:g.plan, done:Math.min(g.done,g.plan), rem:g.remain, over:g.over, last:g.last?g.last.slice(5,16):"", c:[stopNoteOf(g),cmtOf(g.key)].filter(Boolean).join("／"),
     k:g.key,
     ol:(()=>{ const m=new Map(); for(const r of g.rows){ if(!r.orderNo) continue; const o=m.get(r.orderNo)||{c:0,g:0}; o.c+=r.cards; o.g+=r.got; m.set(r.orderNo,o); }
       return [...m].sort((a,b)=>a[0].localeCompare(b[0])).map(([no,o])=>[no,o.c,Math.min(o.g,o.c),Math.max(o.c-o.g,0)]); })(),
@@ -1997,8 +2060,8 @@ async function writeExcel(name, t0, tot, planF, notes){
     [],["端末ごとの最終読取（これより後の読取はまだDriveにない）"], ...FRESH.map(x=>["",x.name,`${x.last}（${x.mins}分前）${x.stale?" ※アップ待ちの可能性":""}${x.lost?`　※通し番号の抜け ${x.gaps.map(g=>`${g.from}～${g.to}`).join("、")}（${x.lost}件 届いていない）`:""}`]),
     [],["照合範囲"], ...scope.map(s=>["",s]), [],["受注データ"], ...planF.map(f=>["",f.path, new Date(f.mod).toLocaleString("ja-JP")]),
     [],["照合データ"], ...S.files.map(f=>["",f.name, `${f.count}件`]), ...(notes.length?[[],["メモ"],...notes.map(n=>["",n])]:[])];
-  const rem=[["メーカー","納入指示日","便","状態","背番号","協豊背番号","品番","納入先","納入番号/納品書番号","オーダーNo","かんばん枚数","照合済","残り","最終スキャン","コメント"]];
-  for(const g of R.list) for(const r of g.rows) rem.push([g.maker,fmtDateW(g.date),g.bin,STATUS[g.status][0],r.sebango,isEk(g.maker)?kyohoOf(r.pn):"",r.part,destOf(r),r.doc,r.orderNo||"",r.cards,r.got,Math.max(r.cards-r.got,0),r.last,cmtOf(g.key)]);
+  const rem=[["メーカー","納入指示日","便","状態","背番号","協豊背番号","品番","納入先","納入番号/納品書番号","オーダーNo","かんばん枚数","照合済","残り","最終スキャン","コメント","備考"]];
+  for(const g of R.list) for(const r of g.rows) rem.push([g.maker,fmtDateW(g.date),g.bin,STATUS[g.status][0],r.sebango,isEk(g.maker)?kyohoOf(r.pn):"",r.part,destOf(r),r.doc,r.orderNo||"",r.cards,r.got,Math.max(r.cards-r.got,0),r.last,cmtOf(g.key),STOPS.has(stopKeyOf(r))?STOP_NOTE:""]);
   const ng=[["区分","種別","スキャン日時","背番号","品番","納入番号","納入指示日","便","理由","ファイル"]];
   const add=(kb,a)=>{ for(const s of a) ng.push([kb,tyLabel(s.ty),s.t||"",s.sebango||"",s.part||"",s.doc||"",s.date||"",s.bin||"",s.reason||(kb==="NG"?"スキャナーNG／読取エラー":""),s.file||""]); };
   add("NG",R.ngs); add("受注にない",R.unplanned); add("受注にないオーダー",R.noOrder.filter(x=>!x.pre)); add("読取不可",R.unparsed);
@@ -2007,10 +2070,10 @@ async function writeExcel(name, t0, tot, planF, notes){
   const wb=XLSX.utils.book_new();
   const sheet=(aoa,w)=>{ const ws=XLSX.utils.aoa_to_sheet(aoa); ws["!cols"]=w.map(x=>({wch:x})); return ws; };
   XLSX.utils.book_append_sheet(wb, sheet(sum,[22,48,22]), "判定");
-  XLSX.utils.book_append_sheet(wb, sheet(rem.filter((r,i)=>i===0||r[12]>0||r[14]),[16,12,5,8,8,10,16,30,14,12,8,8,6,19,30]), "残りリスト");
+  XLSX.utils.book_append_sheet(wb, sheet(rem.filter((r,i)=>i===0||r[12]>0||r[14]||r[15]),[16,12,5,8,8,10,16,30,14,12,8,8,6,19,30,34]), "残りリスト");
   XLSX.utils.book_append_sheet(wb, sheet(ng,[12,10,19,8,16,10,10,5,40,30]), "NG・照合不一致");
   XLSX.utils.book_append_sheet(wb, sheet(bin,[18,16,12,8,8,12]), "便別");
-  XLSX.utils.book_append_sheet(wb, sheet(rem,[16,12,5,8,8,10,16,30,14,12,8,8,6,19,30]), "全明細");
+  XLSX.utils.book_append_sheet(wb, sheet(rem,[16,12,5,8,8,10,16,30,14,12,8,8,6,19,30,34]), "全明細");
   const exs=[["メーカー","納入指示日","便","背番号","品番","納入先","かんばん枚数","照合済","最終スキャン","対象外にした日時"], ...(R.excl||[]).map(g=>{ const o=(A.excl||{})[exKey(g)]||{}; return [g.maker,fmtDateW(g.date),g.bin,[...g.sebango].join(" / "),g.part,[...g.dest].join("、"),g.plan,g.done,g.last,o.at?new Date(o.at).toLocaleString("ja-JP"):""]; })];
   XLSX.utils.book_append_sheet(wb, sheet(exs,[16,12,5,8,16,30,8,8,19,19]), "対象外（別工程）");
   const buf=XLSX.write(wb,{bookType:"xlsx",type:"array"});
